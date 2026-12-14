@@ -5,7 +5,6 @@ import { useTheme } from "../components/theme/ThemeContext";
 import ThemeToggle from "../components/theme/ThemeToggle";
 import EventCalendarContent from "../components/Event-Calendar/Event-Calendar";
 import MorphPopover from "../components/overlay/MorphPopover";
-import { getMonthEvents } from "../components/Event-Calendar/event-generator";
 import ProfilePopup, { type ProfileUser } from "../components/Profile-Popup/Profile-Popup";
 import { CgAlbum } from "react-icons/cg";
 import Application from "../components/applocation/Application";
@@ -69,14 +68,6 @@ export default function Header({ toggleSidebar }: HeaderProps) {
         navigate("/login");
     };
 
-    const currentDate = new Date();
-    const dayNumber = currentDate.getDate().toString().padStart(2, '0');
-    const monthShort = currentDate.toLocaleString('en-US', { month: 'short' }).toUpperCase();
-    const yearStr = currentDate.getFullYear();
-    const monthStr = String(currentDate.getMonth() + 1).padStart(2, '0');
-    const dateStr = String(currentDate.getDate()).padStart(2, '0');
-    const todayStr = `${yearStr}-${monthStr}-${dateStr}`;
-    const todayEvent = getMonthEvents(currentDate.getFullYear(), currentDate.getMonth())[todayStr];
 
     const calendarTriggerClass = `group relative flex h-8.5 sm:h-9.5 cursor-pointer items-center justify-center border px-2 sm:px-3.5 rounded-xl shadow-sm transition-colors duration-200 ${theme
         ? "bg-slate-800/90 border-slate-700/80 hover:border-slate-500 hover:bg-slate-800"
