@@ -66,7 +66,7 @@ export default function StudentAiModal({ student, onClose }: StudentAiModalProps
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={reduceMotion ? false : { opacity: 0, scale: 0.95, y: 10 }}
+          exit={reduceMotion ? undefined : { opacity: 0, scale: 0.95, y: 10 }}
           transition={{ duration: 0.2 }}
           className={`relative z-10 w-full max-w-lg overflow-hidden rounded-3xl border p-6 sm:p-7 shadow-2xl backdrop-blur-2xl ${
             theme
