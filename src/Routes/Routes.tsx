@@ -50,6 +50,12 @@ import GurukulCommunity from "../pages/Section/gurukul-community/GurukulCommunit
 
 import GroupMemberDetail from "../pages/Section/Group-Managemant/Groupmemberdetail";
 import { FunctionalityManagerRouteTree } from "../pages/FunctionalityManager/routes";
+import SystemAnalytics from "../pages/Settings/SystemAnalytics";
+import GeneralSettings from "../pages/Settings/GeneralSettings";
+import SecuritySettings from "../pages/Settings/SecuritySettings";
+import AttendanceGuard from "../pages/Attendance/AttendanceGuard";
+import MyAttendancePage from "../pages/Attendance/MyAttendancePage";
+import AttendanceManagementPage from "../pages/Attendance/AttendanceManagementPage";
 
 interface ProtectedRouteProps {
   module?: string;
@@ -234,6 +240,22 @@ export default function Routers() {
           <Route element={<ProtectedRoute requireLoginOnly />}>
             <Route path="profile" element={<Profile />} />
             <Route path="settings/profile" element={<ProfileSetting />} />
+            <Route path="attendance" element={<Navigate to="my" replace />} />
+          </Route>
+
+          <Route element={<AttendanceGuard mode="my" />}>
+            <Route path="attendance/my" element={<MyAttendancePage />} />
+          </Route>
+
+          <Route element={<AttendanceGuard mode="manage" />}>
+            <Route path="attendance/manage" element={<AttendanceManagementPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute module="Settings" action="view" />}>
+            <Route path="settings" element={<Navigate to="system" replace />} />
+            <Route path="settings/system" element={<SystemAnalytics />} />
+            <Route path="settings/general" element={<GeneralSettings />} />
+            <Route path="settings/security" element={<SecuritySettings />} />
           </Route>
 
           <Route element={<ProtectedRoute module="Progress" action="view" />}>

@@ -35,7 +35,6 @@ function firstValue(record: Record<string, unknown>, keys: string[]): unknown {
             return record[key];
         }
     }
-
     return undefined;
 }
 
@@ -47,7 +46,6 @@ function asRelatedId(value: unknown): number | null {
     if (typeof value !== "number" && typeof value !== "string") {
         return null;
     }
-
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
 }
@@ -61,12 +59,13 @@ export function normalizeNotification(value: unknown): NotificationItem | null {
         return null;
     }
 
-    const type = asString(firstValue(value, ["type", "notificationType", "notification_type"]));
-    const title = asString(value.title);
-    const message = asString(value.message);
+    const type = asString(firstValue(value, ["type", "notificationType", "notification_type"]), "info");
+    const title = asString(value.title, "Notification");
+    const message = asString(value.message, "");
     const relatedId = asRelatedId(firstValue(value, ["relatedId", "related_id"]));
     const createdAt = asString(
-        firstValue(value, ["createdAt", "created_at", "time", "timestamp"])
+        firstValue(value, ["createdAt", "created_at", "time", "timestamp"]),
+        new Date().toISOString()
     );
     const rawId = firstValue(value, ["id", "notificationId", "notification_id"]);
     const normalizedId = rawId === undefined ? "" : String(rawId).trim();
@@ -79,6 +78,11 @@ export function normalizeNotification(value: unknown): NotificationItem | null {
     const entityId = firstValue(value, ["entity_id", "entityId"]);
     const routeKey = firstValue(value, ["route_key", "routeKey"]);
 
+    let resolvedLink = typeof rawLink === "string" && rawLink.length > 0 ? rawLink : null;
+    if (!resolvedLink && type.toLowerCase() === "chat") {
+        resolvedLink = "/dashboard/community";
+    }
+
     return {
         id: stableId,
         type,
@@ -87,7 +91,7 @@ export function normalizeNotification(value: unknown): NotificationItem | null {
         relatedId,
         isRead: asReadState(firstValue(value, ["isRead", "is_read", "read"])),
         createdAt,
-        link: typeof rawLink === "string" && rawLink.length > 0 ? rawLink : null,
+        link: resolvedLink,
         ...(typeof entityType === "string" ? { entity_type: entityType } : {}),
         ...(typeof entityId === "string" || typeof entityId === "number"
             ? { entity_id: String(entityId) }
@@ -113,19 +117,16 @@ function getErrorMessage(error: unknown, fallback: string): string {
     if (axios.isAxiosError<ApiErrorResponse>(error)) {
         return error.response?.data?.message || error.message || fallback;
     }
-
     return error instanceof Error ? error.message : fallback;
 }
 
-function requestConfig() {
-    return {
-        withCredentials: true,
-    };
-}
+const requestConfig = {
+    withCredentials: true,
+};
 
 export async function getNotifications(): Promise<NotificationList> {
     try {
-        const response = await axios.get<unknown>(`${API_URL}/notifications`, requestConfig());
+        const response = await axios.get<unknown>(`${API_URL}/notifications`, requestConfig);
         return unwrapNotifications(response.data);
     } catch (error: unknown) {
         throw new Error(getErrorMessage(error, "Failed to fetch notifications"), { cause: error });
@@ -134,7 +135,7 @@ export async function getNotifications(): Promise<NotificationList> {
 
 export async function markNotificationRead(id: string): Promise<void> {
     try {
-        await axios.put(`${API_URL}/notifications/${encodeURIComponent(id)}/read`, {}, requestConfig());
+        await axios.put(`${API_URL}/notifications/${encodeURIComponent(id)}/read`, {}, requestConfig);
     } catch (error: unknown) {
         throw new Error(getErrorMessage(error, "Failed to mark notification as read"), { cause: error });
     }
@@ -142,36 +143,101 @@ export async function markNotificationRead(id: string): Promise<void> {
 
 export async function markAllNotificationsRead(): Promise<void> {
     try {
-        await axios.put(`${API_URL}/notifications/read-all`, {}, requestConfig());
-        return;
-    } catch (error: unknown) {
-        if (!axios.isAxiosError(error) || error.response?.status !== 404) {
-            throw new Error(getErrorMessage(error, "Failed to mark notifications as read"), {
-                cause: error,
-            });
-        }
-    }
-
-    try {
-        let notificationList = await getNotifications();
-        while (notificationList.notifications.some((notification) => !notification.isRead)) {
-            const unreadIds = notificationList.notifications
-                .filter((notification) => !notification.isRead)
-                .map(({ id }) => id);
-            await Promise.all(unreadIds.map(markNotificationRead));
-
-            notificationList = await getNotifications();
-            if (
-                notificationList.notifications.some(
-                    ({ id, isRead }) => !isRead && unreadIds.includes(id)
-                )
-            ) {
-                throw new Error("Some notifications could not be marked as read");
-            }
-        }
+        await axios.put(`${API_URL}/notifications/read-all`, {}, requestConfig);
     } catch (error: unknown) {
         throw new Error(getErrorMessage(error, "Failed to mark notifications as read"), {
             cause: error,
         });
     }
 }
+
+export async function deleteNotification(id: string): Promise<void> {
+    try {
+        await axios.delete(`${API_URL}/notifications/${encodeURIComponent(id)}`, requestConfig);
+    } catch {
+        try {
+            await markNotificationRead(id);
+        } catch {}
+    }
+}
+
+export async function clearAllNotifications(): Promise<void> {
+    try {
+        await axios.delete(`${API_URL}/notifications/clear-all`, requestConfig);
+    } catch {
+        try {
+            await markAllNotificationsRead();
+        } catch {}
+    }
+}
+
+const NOTIFICATION_SOUND_PATH = "/Notify.mp3";
+let notificationAudioInstance: HTMLAudioElement | null = null;
+
+export function playNotificationChime(): void {
+    try {
+        if (typeof window === "undefined") {
+            return;
+        }
+
+        const isMuted = localStorage.getItem("settings_sound_enabled") === "false";
+        if (isMuted) {
+            return;
+        }
+
+        if (typeof Audio !== "undefined") {
+            if (!notificationAudioInstance) {
+                notificationAudioInstance = new Audio(NOTIFICATION_SOUND_PATH);
+                notificationAudioInstance.preload = "auto";
+            }
+
+            notificationAudioInstance.currentTime = 0;
+            const playPromise = notificationAudioInstance.play();
+            if (playPromise !== undefined) {
+                playPromise.catch(() => {
+                    const fallbackAudio = new Audio(NOTIFICATION_SOUND_PATH);
+                    fallbackAudio.play().catch(() => {});
+                });
+            }
+        }
+    } catch {}
+}
+
+export function getRelativeTime(value: string): string {
+    const timestamp = new Date(value).getTime();
+    if (!value || !Number.isFinite(timestamp)) {
+        return "Just now";
+    }
+
+    const diffMs = Date.now() - timestamp;
+    const minutes = Math.max(0, Math.floor(diffMs / 60000));
+    if (minutes < 1) {
+        return "Just now";
+    }
+    if (minutes < 60) {
+        return `${minutes}m ago`;
+    }
+
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) {
+        return `${hours}h ago`;
+    }
+
+    const days = Math.floor(hours / 24);
+    if (days < 7) {
+        return `${days}d ago`;
+    }
+
+    return new Date(timestamp).toLocaleDateString();
+}
+
+export const notificationService = {
+    getNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    deleteNotification,
+    clearAllNotifications,
+    playNotificationChime,
+    getRelativeTime,
+    normalizeNotification,
+};

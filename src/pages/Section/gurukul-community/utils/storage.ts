@@ -114,25 +114,6 @@ export const areMessagesMatching = (a: ChatMessage, b: ChatMessage): boolean => 
 
     if (aId && bId && aId === bId) return true;
     if (aClientId && bClientId && aClientId === bClientId) return true;
-    if (aClientId && bId && aClientId === bId) return true;
-    if (aId && bClientId && aId === bClientId) return true;
-
-    const aSender = String(a.sender_suid || "").trim();
-    const bSender = String(b.sender_suid || "").trim();
-    const aText = (a.text || "").trim();
-    const bText = (b.text || "").trim();
-
-    if (aSender && bSender && aSender === bSender && aText && bText && aText === bText) {
-        const aTime = Date.parse(a.time);
-        const bTime = Date.parse(b.time);
-        if (!isNaN(aTime) && !isNaN(bTime)) {
-            if (Math.abs(aTime - bTime) < 300000) {
-                return true;
-            }
-        } else {
-            return true;
-        }
-    }
     return false;
 };
 
@@ -230,6 +211,7 @@ export const syncRemotePeerMessages = (convKey: string, remoteList: ChatMessage[
                 ...item,
                 id: item.id || result[matchIdx].id,
                 client_id: item.client_id || result[matchIdx].client_id,
+                deliveryStatus: result[matchIdx].deliveryStatus,
             };
         } else {
             result.push(item);
@@ -245,6 +227,16 @@ export const syncRemotePeerMessages = (convKey: string, remoteList: ChatMessage[
                 // Merge in any local attachment if present
                 if (lm.file && !result[matchIdx].file) {
                     result[matchIdx].file = lm.file;
+                }
+                if (lm.replyTo && !result[matchIdx].replyTo) {
+                    result[matchIdx].replyTo = lm.replyTo;
+                }
+                if (lm.forwarded) result[matchIdx].forwarded = true;
+                if (lm.deliveryStatus) {
+                    result[matchIdx].deliveryStatus =
+                        lm.deliveryStatus === "pending" || lm.deliveryStatus === "failed"
+                            ? "sent"
+                            : lm.deliveryStatus;
                 }
             } else {
                 result.push({ ...lm, conv_key: convKey });

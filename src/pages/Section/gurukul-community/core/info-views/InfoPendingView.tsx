@@ -29,7 +29,7 @@ export function InfoPending({ c }: { c: InfoCtx }) {
                             <button
                                 onClick={() => c.onRejectRequest(id)}
                                 aria-label={`Reject ${name}`}
-                                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${dark ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 text-slate-700 hover:bg-slate-100"}`}
+                                className={`min-h-11 rounded-lg border px-3 py-1.5 text-xs font-semibold md:min-h-0 ${dark ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 text-slate-700 hover:bg-slate-100"}`}
                             >
                                 Reject
                             </button>
@@ -39,7 +39,7 @@ export function InfoPending({ c }: { c: InfoCtx }) {
                                     toast.success(`${name} added`);
                                 }}
                                 aria-label={`Approve ${name}`}
-                                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
+                                className="min-h-11 rounded-lg px-3 py-1.5 text-xs font-semibold text-white md:min-h-0"
                                 style={{ background: cv.accentGradient }}
                             >
                                 Approve

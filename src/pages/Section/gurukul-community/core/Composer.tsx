@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { IoAttachOutline, IoClose, IoDocumentTextOutline, IoImageOutline, IoSend } from "react-icons/io5";
-import type { ChatMessage } from "../types";
+import type { AttachmentKind, ChatMessage } from "../types";
+import type { ChatUploadConfig } from "../utils/api";
 import type { ChatVars } from "../messageTypes";
 import { isImageMime } from "../utils/linksAndMedia";
 import { HIDE_SCROLL, MAX_DOC_BYTES, MAX_IMAGE_SRC_BYTES, MAX_PENDING_FILES, formatBytes, previewOf } from "../utils/chatHelpers";
@@ -16,9 +17,10 @@ type Props = {
     onSend: (text: string, files: File[]) => Promise<boolean>;
     onTyping?: () => void;
     onTypingStop?: () => void;
+    uploadConfig?: ChatUploadConfig | null;
 };
 
-export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply, onCancelReply, onSend, onTyping, onTypingStop }: Props) {
+export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply, onCancelReply, onSend, onTyping, onTypingStop, uploadConfig }: Props) {
     const [draft, setDraft] = useState("");
     const [pending, setPending] = useState<File[]>([]);
     const [busy, setBusy] = useState(false);
@@ -60,13 +62,24 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
                 toast.error(`You can attach up to ${MAX_PENDING_FILES} files at once`);
                 break;
             }
-            if (isImageMime(f.type)) {
-                if (f.size > MAX_IMAGE_SRC_BYTES) {
-                    toast.error(`"${f.name}" is too large (max ${formatBytes(MAX_IMAGE_SRC_BYTES)})`);
+            const extension = f.name.split(".").pop()?.toLowerCase() ?? "";
+            let kind: AttachmentKind = "document";
+            if (f.type.startsWith("image/")) kind = "image";
+            else if (f.type.startsWith("video/")) kind = "video";
+            else if (f.type.startsWith("audio/")) kind = "audio";
+            if (uploadConfig) {
+                const allowed = uploadConfig.extensions[kind].some((item) => item.replace(/^\./, "").toLowerCase() === extension);
+                if (!allowed) {
+                    toast.error(`"${f.name}" is not an allowed ${kind} file`);
                     continue;
                 }
-            } else if (f.size > MAX_DOC_BYTES) {
-                toast.error(`"${f.name}" is too large (max ${formatBytes(MAX_DOC_BYTES)} per document)`);
+            }
+            const limit = uploadConfig?.limits[kind] ??
+                (kind === "image" ? MAX_IMAGE_SRC_BYTES :
+                    kind === "document" ? MAX_DOC_BYTES :
+                        kind === "video" ? 100 * 1024 * 1024 : 10 * 1024 * 1024);
+            if (f.size > limit) {
+                toast.error(`"${f.name}" is too large (max ${formatBytes(limit)})`);
                 continue;
             }
             ok.push(f);
@@ -115,16 +128,16 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
         }
     };
 
-    const iconBtn = `flex h-12 w-11 shrink-0 items-center justify-center rounded-2xl text-xl transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+    const iconBtn = `flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-xl transition-colors disabled:cursor-not-allowed disabled:opacity-40 md:h-12 ${
         dark ? "text-slate-300 hover:bg-slate-800" : "text-slate-600 hover:bg-slate-100"
     }`;
 
     return (
         <>
-            <div className="mb-2 flex items-center gap-2">
-                <span className={`text-[10px] font-semibold uppercase tracking-wider ${dark ? "text-slate-400" : "text-slate-500"}`}>Sending as</span>
+            <div className="mb-2 flex min-w-0 items-center gap-1.5 overflow-hidden md:gap-2">
+                <span className={`shrink-0 whitespace-nowrap text-[9px] font-semibold uppercase tracking-wide md:text-[10px] md:tracking-wider ${dark ? "text-slate-400" : "text-slate-500"}`}>Sending as</span>
                 <span
-                    className="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                    className="max-w-[65%] truncate whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold md:max-w-none md:overflow-visible md:text-clip md:whitespace-normal"
                     style={{ background: cv.chip.background, color: cv.chip.color, borderColor: cv.chip.border }}
                 >
                     {meName}
@@ -143,7 +156,7 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
                         type="button"
                         onClick={onCancelReply}
                         aria-label="Cancel reply"
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center self-center rounded-full ${dark ? "hover:bg-slate-800" : "hover:bg-slate-200"}`}
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center self-center rounded-full md:h-7 md:w-7 ${dark ? "hover:bg-slate-800" : "hover:bg-slate-200"}`}
                     >
                         <IoClose className="text-lg" />
                     </button>
@@ -172,7 +185,7 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
                                 type="button"
                                 onClick={() => setPending((p) => p.filter((_, idx) => idx !== i))}
                                 aria-label={`Remove ${f.name}`}
-                                className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-xs text-white hover:bg-black/80"
+                                className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-xs text-white hover:bg-black/80 md:h-5 md:w-5"
                             >
                                 <IoClose />
                             </button>
@@ -181,7 +194,7 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
                 </div>
             )}
 
-            <div className="flex items-end gap-2">
+            <div className="flex min-w-0 items-end gap-1.5 sm:gap-2">
                 <input ref={imgInputRef} type="file" accept="image/*" multiple hidden onChange={onPick} />
                 <input ref={docInputRef} type="file" multiple hidden onChange={onPick} />
                 <button type="button" className={iconBtn} onClick={() => imgInputRef.current?.click()} disabled={busy} aria-label="Attach photo" title="Photo">
@@ -204,7 +217,7 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
                     placeholder={pending.length ? "Add a caption..." : "Type a message..."}
-                    className={`chat-themed-input max-h-32 flex-1 resize-none rounded-2xl border px-4 py-3 text-sm shadow-inner outline-none transition-colors ${HIDE_SCROLL}
+                    className={`chat-themed-input max-h-32 min-w-0 flex-1 resize-none rounded-2xl border px-3 py-3 text-base shadow-inner outline-none transition-colors md:px-4 md:text-sm ${HIDE_SCROLL}
                     ${dark
                             ? "border-slate-700 bg-slate-900/90 text-slate-100 placeholder:text-slate-500"
                             : "border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400"
@@ -213,11 +226,12 @@ export const Composer = memo(function Composer({ dark, cv, meName, meSuid, reply
                 <button
                     onClick={() => void submit()}
                     disabled={!canSubmit}
-                    className="group flex h-12 items-center gap-2 rounded-2xl px-5 text-sm font-semibold text-white shadow-lg transition-all duration-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label={busy ? "Sending message" : "Send message"}
+                    className="group flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-2xl px-0 text-sm font-semibold text-white shadow-lg transition-all duration-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:h-12 md:px-5"
                     style={{ background: cv.accentGradient, boxShadow: cv.mine.shadow }}
                 >
                     <IoSend className="text-base transition-transform duration-300 group-hover:translate-x-0.5" />
-                    <span className="hidden sm:inline">{busy ? "Sending..." : "Send"}</span>
+                    <span className="hidden md:inline">{busy ? "Sending..." : "Send"}</span>
                 </button>
             </div>
         </>

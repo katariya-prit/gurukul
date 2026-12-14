@@ -20,7 +20,7 @@ import {
 } from "../utils/storage";
 import { applyRemoteReactions, EMPTY_READS, getPeerRead, getReads, recordReads, updateMessage } from "../utils/messageStore";
 import { MAX_FORWARD, MAX_PINS, previewOf } from "../utils/chatHelpers";
-import { setReactionRemote } from "../utils/api";
+import { deleteRemoteMessage, setReactionRemote, setRemoteMessagePinned } from "../utils/api";
 
 const reactionPending = new Set<string>();
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -136,7 +136,8 @@ export function useMessageActions(p: Params) {
     const tickFor = useCallback(
         (m: ChatMessage): Tick => {
             const r = effectiveReads[m.id];
-            return recipients.length > 0 && recipients.every((s) => r?.[s]) ? "read" : "delivered";
+            if (recipients.length > 0 && recipients.every((s) => r?.[s])) return "read";
+            return m.deliveryStatus === "sent" ? "sent" : "delivered";
         },
         [effectiveReads, recipients]
     );
@@ -197,7 +198,7 @@ export function useMessageActions(p: Params) {
             });
             bump();
 
-            if (!convKey.startsWith("dm_") || (!message.text && !message.file)) return;
+            if (!message.text && !message.file) return;
             const messageId = /^\d+$/.test(message.id) ? message.id : undefined;
             const clientId = message.client_id ?? (UUID_REGEX.test(message.id) ? message.id : undefined);
             if (messageId === undefined && clientId === undefined) return;
@@ -251,10 +252,18 @@ export function useMessageActions(p: Params) {
         }
     };
 
-    const togglePin = (m: ChatMessage) => {
+    const togglePin = async (m: ChatMessage) => {
         if (!convKey) return;
         const cur = getShared(convKey).pinned ?? [];
-        if (cur.includes(m.id)) {
+        const willPin = !cur.includes(m.id);
+        if (/^\d+$/.test(m.id)) {
+            const ok = await setRemoteMessagePinned(m.id, willPin);
+            if (!ok) {
+                toast.error("Could not update the pin");
+                return;
+            }
+        }
+        if (!willPin) {
             patchShared({ pinned: cur.filter((x) => x !== m.id) });
             toast.success("Message unpinned");
             return;
@@ -279,8 +288,15 @@ export function useMessageActions(p: Params) {
         toast.success("Message deleted");
     };
 
-    const deleteForEveryone = (m: ChatMessage) => {
+    const deleteForEveryone = async (m: ChatMessage) => {
         if (!convKey) return;
+        if ((m.sender_suid === me.suid || (isGroup && p.meAdmin)) && /^\d+$/.test(m.id)) {
+            const deleted = await deleteRemoteMessage(m.id);
+            if (!deleted) {
+                toast.error("Could not delete message for everyone");
+                return;
+            }
+        }
         updateMessage(convKey, m.id, (x) => ({
             ...x,
             text: "",

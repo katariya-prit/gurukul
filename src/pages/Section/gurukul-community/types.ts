@@ -4,11 +4,20 @@ export type FileMeta = {
     name: string;
     size: number; // original size in bytes
     mime: string;
+    kind?: AttachmentKind;
+    url?: string;
+    thumb_url?: string;
+    width?: number;
+    height?: number;
+    duration?: number;
 };
+
+export type AttachmentKind = "image" | "video" | "audio" | "document";
 
 export type ChatMessage = {
     id: string;
     client_id?: string;
+    deliveryStatus?: "pending" | "failed" | "sent";
     conv_key: string;
     sender_suid: string;
     sender_name: string;
@@ -87,5 +96,5 @@ export type MediaBuckets = { media: MediaItem[]; docs: MediaItem[]; links: LinkI
 export type FilterTab = "all" | "unread" | "groups";
 export type InfoView = "main" | "starred" | "permissions" | "admins" | "addMembers" | "pending" | "privacy" | "media";
 export type MediaTab = "media" | "docs" | "links";
-export type DialogKind = "mute" | "disappearing" | "encryption" | "clear" | "delete" | null;
+export type DialogKind = "mute" | "disappearing" | "encryption" | "clear" | "delete" | "leave" | null;
 export type ChatVars = any; // theme variables coming from chatThemes

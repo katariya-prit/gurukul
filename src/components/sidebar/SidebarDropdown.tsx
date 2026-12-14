@@ -10,6 +10,7 @@ interface SubItem {
     name: string;
     path: string;
     icon?: React.ReactNode;
+    matchPrefix?: boolean;
 }
 
 interface DropdownProps {
@@ -18,19 +19,23 @@ interface DropdownProps {
     items: SubItem[];
     setSidebarOpen: (isOpen: boolean) => void;
     isMiniSidebar: boolean;
+    defaultOpen?: boolean;
 }
 
-export default function SidebarDropdown({ title, icon, items, setSidebarOpen, isMiniSidebar }: DropdownProps) {
+export default function SidebarDropdown({ title, icon, items, setSidebarOpen, isMiniSidebar, defaultOpen = false }: DropdownProps) {
     const { theme } = useTheme();
     const navigate = useNavigate();
     const location = useLocation();
 
-    const isChildActive = items.some((item) => location.pathname === item.path);
+    const isSubActive = (sub: SubItem) =>
+        location.pathname === sub.path || (Boolean(sub.matchPrefix) && location.pathname.startsWith(`${sub.path}/`));
+
+    const isChildActive = items.some((item) => isSubActive(item));
 
     const { hasPageUpdate } = useNotifications();
     const hasAnyChildUpdate = items.some((item) => hasPageUpdate(item.path));
 
-    const [isOpen, setIsOpen] = useState(isChildActive && !isMiniSidebar);
+    const [isOpen, setIsOpen] = useState((isChildActive || defaultOpen) && !isMiniSidebar);
     const isParentActive = isChildActive;
 
     const [isHovered, setIsHovered] = useState(false);
@@ -39,9 +44,9 @@ export default function SidebarDropdown({ title, icon, items, setSidebarOpen, is
 
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        setIsOpen(isChildActive && !isMiniSidebar);
+        setIsOpen((isChildActive || defaultOpen) && !isMiniSidebar);
         if (isMiniSidebar) setIsHovered(false);
-    }, [isMiniSidebar, isChildActive]);
+    }, [isMiniSidebar, isChildActive, defaultOpen]);
 
     const handleMouseEnter = () => {
         if (isMiniSidebar && menuRef.current) {
@@ -126,7 +131,7 @@ export default function SidebarDropdown({ title, icon, items, setSidebarOpen, is
             >
                 <div className="pl-12 p-2 space-y-1">
                     {items.map((sub, index) => {
-                        const isActive = location.pathname === sub.path;
+                        const isActive = isSubActive(sub);
                         return (
                             <button
                                 key={index}

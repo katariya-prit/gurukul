@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { GroupData } from "../../../../../services/groupService";
+import type { ChatGroupData } from "../../utils/api";
 import type {
     ChatMessage, ChatUser, ConvMeta, DialogKind, DirUser, InfoView, MediaBuckets, MediaItem, MediaTab, SharedSettings,
 } from "../../types";
@@ -15,6 +16,7 @@ export type InfoCtx = {
     isGroup: boolean;
     title: string;
     activeGroup: GroupData | null;
+    activeChatGroup: ChatGroupData | null;
     activePeer: DirUser | null;
     peerGroups: GroupData[];
     members: any[];
@@ -59,4 +61,9 @@ export type InfoCtx = {
     openDirectChat: (peerId: string) => void;
     openGroupChat: (groupId: number) => void;
     onJumpToMessage: (id: string) => void;
+    onLeaveGroup: () => void;
+    onEditGroupName: () => void;
+    onEditGroupDescription: () => void;
+    onEditGroupPhoto: (file: File) => void;
+    onRemoveMember: (suid: string) => void;
 };

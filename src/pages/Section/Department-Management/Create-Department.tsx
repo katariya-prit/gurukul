@@ -112,7 +112,7 @@ export default function CreateDepartment() {
 
             const funcsPayload = buildFuncsPayload();
 
-            if (funcsPayload.length > 0 && savedDeptId && !funcsForbidden) {
+            if (savedDeptId && !funcsForbidden && (!isEditMode || funcsPayload.length > 0)) {
                 try {
                     await functionalityManagerService.setFunctionalitiesByDepartment(savedDeptId, funcsPayload);
                 } catch {

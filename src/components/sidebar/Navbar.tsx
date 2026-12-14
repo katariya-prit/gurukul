@@ -14,16 +14,22 @@ import {
     HiOutlineClipboardCheck,
     HiOutlineUserGroup,
     HiOutlineChatAlt2,
-    HiOutlineArrowLeft
+    HiOutlineArrowLeft,
+    HiOutlineCog,
 } from "react-icons/hi";
 import { FiUsers, FiRefreshCw } from "react-icons/fi";
 import { SiNginxproxymanager } from "react-icons/si";
 import {
+    LuActivity,
+    LuCalendarCheck,
     LuClipboardCheck,
     LuLayers,
     LuLayoutDashboard,
     LuPuzzle,
+    LuShield,
     LuShieldCheck,
+    LuSlidersHorizontal,
+    LuSparkles,
     LuTrendingUp,
     LuUserRoundPlus,
 } from "react-icons/lu";
@@ -35,6 +41,9 @@ import { sectionService } from "../../services/sectionService";
 import { groupService, type GroupData } from "../../services/groupService";
 import { useSidebarView } from "../../context/SidebarViewContext";
 import { useNotifications } from "../../context/NotificationContext";
+import { useFunctionalityPreview } from "../../context/FunctionalityPreviewContext";
+import { getAttendanceAccess, subscribeAttendanceUpdates } from "../../services/attendanceService";
+import { functionalityManagerService } from "../../pages/FunctionalityManager/services/functionalityManagerService";
 import { createPermissionChecker } from "./core/PermitionValidetor";
 import {
     getDepartmentItems,
@@ -45,6 +54,7 @@ import {
     getLessonItems,
     getGroupItems,
     getStudentSectionItems,
+    getAttendanceItems,
 } from "./core/Pagedata";
 
 interface NavbarProps {
@@ -98,6 +108,19 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
 
     const [user, setUser] = useState<AuthUser | null>(null);
     const { hasPageUpdate, markPageChecked } = useNotifications();
+    const { preview } = useFunctionalityPreview();
+    const [, setAttendanceRevision] = useState(0);
+
+    useEffect(() => {
+        return subscribeAttendanceUpdates(() => setAttendanceRevision((v) => v + 1));
+    }, []);
+
+    useEffect(() => {
+        if (!user || user.roleCode === "SUPER_ADMIN" || !user.departmentId) return;
+        void functionalityManagerService
+            .getFunctionalitiesByDepartment(Number(user.departmentId))
+            .catch(() => undefined);
+    }, [user]);
 
     useEffect(() => {
         markPageChecked(location.pathname);
@@ -214,6 +237,12 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
     const isProgressActive = location.pathname === "/dashboard/progress";
     const isMyLessonsActive = location.pathname === "/dashboard/lessons/my-lessons";
     const isCommunityActive = location.pathname === "/dashboard/community";
+    const isMyAttendanceActive = location.pathname === "/dashboard/attendance/my";
+    const attendanceAccess = getAttendanceAccess(user, preview);
+    const attendanceItems = getAttendanceItems(
+        attendanceAccess.canViewMyAttendance,
+        attendanceAccess.canManageAttendance
+    );
 
     const filteredDepartments = (user?.roleCode === "SUPER_ADMIN"
         ? departments
@@ -222,16 +251,24 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
     const hasFunctionalityAccess = isSuperAdmin || hasAccess("Functionality", "view") || hasAccess("Functionality", "create") || hasAccess("Functionality", "edit") || hasAccess("Functionality", "delete");
     const singleDepartment = filteredDepartments.length === 1 ? filteredDepartments[0] : null;
     const isFunctionalityManagerRoute = location.pathname.startsWith("/dashboard/functionality-manager");
+    const isSettingsRoute = location.pathname.startsWith("/dashboard/settings") && !location.pathname.startsWith("/dashboard/settings/profile");
+
+    const showSettingsBtn = isSuperAdmin || hasAccess("Settings", "view");
+    const isSettingsActive = isSettingsRoute || activeModule === "settings";
 
     useEffect(() => {
-        if (isFunctionalityManagerRoute && isSuperAdmin) {
+        if (isFunctionalityManagerRoute && hasFunctionalityAccess) {
             if (activeModule !== "functionality-manager") {
                 setActiveModule("functionality-manager");
             }
-        } else if (activeModule !== null) {
+        } else if (isSettingsRoute && showSettingsBtn) {
+            if (activeModule !== "settings") {
+                setActiveModule("settings");
+            }
+        } else if (activeModule !== null && !isFunctionalityManagerRoute && !isSettingsRoute) {
             setActiveModule(null);
         }
-    }, [activeModule, isFunctionalityManagerRoute, isSuperAdmin, setActiveModule]);
+    }, [activeModule, hasFunctionalityAccess, isFunctionalityManagerRoute, isSettingsRoute, showSettingsBtn, setActiveModule]);
 
     const isActive = location.pathname === "/dashboard";
 
@@ -244,21 +281,30 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
 
     if (hasFunctionalityAccess && (activeModule === "functionality-manager" || isFunctionalityManagerRoute)) {
         const managerBasePath = "/dashboard/functionality-manager";
-        const managerItems = [
-            { id: "functionalities", name: "Functionalities", path: `${managerBasePath}/functionalities`, icon: <LuPuzzle className="text-xl" /> },
-            { id: "items", name: "Items", path: `${managerBasePath}/items`, icon: <LuLayers className="text-xl" /> },
-            { id: "rubrics", name: "Rubrics", path: `${managerBasePath}/rubrics`, icon: <LuClipboardCheck className="text-xl" /> },
-            { id: "levels", name: "Levels", path: `${managerBasePath}/levels`, icon: <LuTrendingUp className="text-xl" /> },
-            { id: "permissions", name: "Permissions", path: `${managerBasePath}/permissions`, icon: <LuShieldCheck className="text-xl" /> },
-            { id: "widgets", name: "Dashboard Widgets", path: `${managerBasePath}/widgets`, icon: <LuLayoutDashboard className="text-xl" /> },
-            { id: "enrollment", name: "Enrollment", path: `${managerBasePath}/enrollment`, icon: <LuUserRoundPlus className="text-xl" /> },
+        const primaryItems = [
+            { id: "basic", name: "Basic", path: `${managerBasePath}/basic`, icon: <LuLayers className="text-xl" /> },
+            { id: "extra", name: "Extra", path: `${managerBasePath}/extra`, icon: <LuSparkles className="text-xl" /> },
         ] as const;
 
-        const isManagerItemActive = (id: (typeof managerItems)[number]["id"]) => {
-            const managerItem = managerItems.find((item) => item.id === id);
-            if (!managerItem) return false;
-            if (id === "items") return location.pathname === managerItem.path;
-            return location.pathname === managerItem.path || location.pathname.startsWith(`${managerItem.path}/`);
+        const managementItems = [
+            { id: "role-permissions", name: "Permissions", path: `${managerBasePath}/management/permissions`, icon: <LuShieldCheck className="text-xl" />, matchPrefix: true },
+            { id: "items", name: "Items", path: `${managerBasePath}/items`, icon: <LuPuzzle className="text-xl" /> },
+            { id: "rubrics", name: "Rubrics", path: `${managerBasePath}/rubrics`, icon: <LuClipboardCheck className="text-xl" />, matchPrefix: true },
+            { id: "levels", name: "Levels", path: `${managerBasePath}/levels`, icon: <LuTrendingUp className="text-xl" />, matchPrefix: true },
+            { id: "item-permissions", name: "Item Permissions", path: `${managerBasePath}/permissions`, icon: <LuShield className="text-xl" />, matchPrefix: true },
+            { id: "widgets", name: "Dashboard Widgets", path: `${managerBasePath}/widgets`, icon: <LuLayoutDashboard className="text-xl" />, matchPrefix: true },
+            { id: "enrollment", name: "Enrollment", path: `${managerBasePath}/enrollment`, icon: <LuUserRoundPlus className="text-xl" />, matchPrefix: true },
+        ];
+
+        const isPrimaryItemActive = (id: "basic" | "extra", path: string) => {
+            if (location.pathname === path || location.pathname.startsWith(`${path}/`)) {
+                return true;
+            }
+            if (location.pathname.startsWith(`${managerBasePath}/functionalities`)) {
+                const scopeParam = new URLSearchParams(location.search).get("scope");
+                return id === "extra" ? scopeParam === "extra" : scopeParam !== "extra";
+            }
+            return false;
         };
 
         return (
@@ -285,8 +331,84 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
                     {!isMiniSidebar && "Back"}
                 </button>
 
-                {managerItems.map((item) => {
-                    const isItemActive = isManagerItemActive(item.id);
+                {primaryItems.map((item) => {
+                    const isItemActive = isPrimaryItemActive(item.id, item.path);
+
+                    return (
+                        <NavLink
+                            key={item.id}
+                            to={item.path}
+                            onClick={() => setSidebarOpen(false)}
+                            title={isMiniSidebar ? item.name : ""}
+                            className={() => `w-full flex items-center gap-3.5 px-4 py-3.5 rounded-xl font-semibold text-[15px] transition-all duration-200 group focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                                isMiniSidebar ? "justify-center px-2" : ""
+                            } ${isItemActive ? activeBtn : inactiveBtn} ${
+                                theme ? "focus-visible:outline-blue-300" : "focus-visible:outline-red-600"
+                            }`}
+                        >
+                            <span className={`shrink-0 transition-colors ${
+                                isItemActive
+                                    ? "text-white"
+                                    : theme
+                                        ? "text-gray-300 group-hover:text-blue-200"
+                                        : "text-gray-400 group-hover:text-red-600"
+                            }`}>
+                                {item.icon}
+                            </span>
+                            {!isMiniSidebar && <span className="flex-1 text-left">{item.name}</span>}
+                        </NavLink>
+                    );
+                })}
+
+                <SidebarDropdown
+                    title="Management"
+                    icon={<LuSlidersHorizontal className="text-xl" />}
+                    items={managementItems}
+                    setSidebarOpen={setSidebarOpen}
+                    isMiniSidebar={isMiniSidebar}
+                />
+            </motion.div>
+        );
+    }
+
+    if (showSettingsBtn && (activeModule === "settings" || isSettingsRoute)) {
+        const settingsBasePath = "/dashboard/settings";
+        const settingsItems = [
+            { id: "system", name: "System & Analytics", path: `${settingsBasePath}/system`, icon: <LuActivity className="text-xl" /> },
+            { id: "general", name: "General Settings", path: `${settingsBasePath}/general`, icon: <LuSlidersHorizontal className="text-xl" /> },
+            { id: "security", name: "Security & Access", path: `${settingsBasePath}/security`, icon: <LuShieldCheck className="text-xl" /> },
+        ] as const;
+
+        const isSettingsItemActive = (path: string) => {
+            return location.pathname === path || (path !== settingsBasePath && location.pathname.startsWith(`${path}/`));
+        };
+
+        return (
+            <motion.div
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 10 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: reduceMotion ? 0.12 : 0.18 }}
+                className="w-full flex flex-col space-y-1.5"
+            >
+                <button
+                    type="button"
+                    onClick={() => {
+                        setActiveModule(null);
+                        navigate("/dashboard");
+                        setSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3.5 px-4 py-3.5 rounded-xl font-semibold text-[15px] transition-all duration-200 group cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                        isMiniSidebar ? "justify-center px-2" : ""
+                    } ${inactiveBtn} ${theme ? "focus-visible:outline-blue-300" : "focus-visible:outline-red-600"}`}
+                >
+                    <span className={`transition-colors ${theme ? "text-gray-300 group-hover:text-blue-200" : "text-gray-400 group-hover:text-red-600"}`}>
+                        <HiOutlineArrowLeft className="text-xl" />
+                    </span>
+                    {!isMiniSidebar && "Back"}
+                </button>
+
+                {settingsItems.map((item) => {
+                    const isItemActive = isSettingsItemActive(item.path);
 
                     return (
                         <NavLink
@@ -462,6 +584,47 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
                 </button>
             )}
 
+            {attendanceItems.length > 1 ? (
+                <SidebarDropdown
+                    title="Attendance"
+                    icon={<LuCalendarCheck className="text-xl" />}
+                    items={attendanceItems}
+                    setSidebarOpen={setSidebarOpen}
+                    isMiniSidebar={isMiniSidebar}
+                    defaultOpen
+                />
+            ) : attendanceItems.length === 1 ? (
+                <button
+                    onClick={() => { navigate(attendanceItems[0].path); setSidebarOpen(false); }}
+                    title={isMiniSidebar ? attendanceItems[0].name : ""}
+                    className={`w-full flex items-center gap-3.5 px-4 py-3.5 rounded-xl font-semibold text-[15px] transition-all duration-200 group cursor-pointer relative 
+                        ${isMiniSidebar ? "justify-center px-2" : ""}
+                        ${isMyAttendanceActive
+                            ? activeBtn
+                            : inactiveBtn
+                        }`}
+                >
+                    <span className={`transition-colors ${isMyAttendanceActive ? "text-white" : (theme ? "text-gray-300 group-hover:text-blue-200" : "text-gray-400 group-hover:text-red-600")}`}>
+                        <LuCalendarCheck className="text-xl" />
+                    </span>
+                    {!isMiniSidebar && attendanceItems[0].name}
+                </button>
+            ) : null}
+
+            {preview && preview.key !== "attendance" && isSuperAdmin && (
+                <button
+                    onClick={() => { navigate("/dashboard"); setSidebarOpen(false); }}
+                    title={isMiniSidebar ? preview.name : ""}
+                    className={`w-full flex items-center gap-3.5 px-4 py-3.5 rounded-xl font-semibold text-[15px] transition-all duration-200 group cursor-pointer relative 
+                        ${isMiniSidebar ? "justify-center px-2" : ""} ${inactiveBtn}`}
+                >
+                    <span className={`transition-colors ${theme ? "text-gray-300 group-hover:text-blue-200" : "text-gray-400 group-hover:text-red-600"}`}>
+                        <LuPuzzle className="text-xl" />
+                    </span>
+                    {!isMiniSidebar && <span className="truncate">{preview.name}</span>}
+                </button>
+            )}
+
             {/* Gurukul Community (groups + chat) */}
             {showCommunityBtn && (
                 <button
@@ -479,6 +642,29 @@ export default function Navbar({ setSidebarOpen, isMiniSidebar }: NavbarProps) {
                     </span>
                     {!isMiniSidebar && "Gurukul Community"}
                     {renderTick("/dashboard/community")}
+                </button>
+            )}
+
+            {showSettingsBtn && (
+                <button
+                    onClick={() => {
+                        setActiveModule("settings");
+                        navigate("/dashboard/settings/system");
+                        setSidebarOpen(false);
+                    }}
+                    title={isMiniSidebar ? "Settings" : ""}
+                    className={`w-full flex items-center gap-3.5 px-4 py-3.5 rounded-xl font-semibold text-[15px] transition-all duration-200 group cursor-pointer relative 
+                        ${isMiniSidebar ? "justify-center px-2" : ""}
+                        ${isSettingsActive
+                            ? activeBtn
+                            : inactiveBtn
+                        }`}
+                >
+                    <span className={`transition-colors ${isSettingsActive ? "text-white" : (theme ? "text-gray-300 group-hover:text-blue-200" : "text-gray-400 group-hover:text-red-600")}`}>
+                        <HiOutlineCog className="text-xl" />
+                    </span>
+                    {!isMiniSidebar && "Settings"}
+                    {renderTick("/dashboard/settings")}
                 </button>
             )}
 

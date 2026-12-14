@@ -7,6 +7,7 @@ interface SubItem {
     name: string;
     path: string;
     icon?: React.ReactNode;
+    matchPrefix?: boolean;
 }
 
 interface SidebarHoverMenuProps {
@@ -44,7 +45,9 @@ export default function SidebarHoverMenu({ title, items, setIsOpen, parentTop }:
 
             <div className="flex flex-col gap-1">
                 {items.map((sub) => {
-                    const isActive = location.pathname === sub.path;
+                    const isActive =
+                        location.pathname === sub.path ||
+                        (Boolean(sub.matchPrefix) && location.pathname.startsWith(`${sub.path}/`));
                     return (
                         <motion.button
                             key={sub.path}

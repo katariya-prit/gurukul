@@ -8,11 +8,14 @@ import type {
     Functionality,
     FunctionalityInput,
     FunctionalityItem,
+    FunctionalityPermissionActions,
     ItemInput,
     ItemLevel,
     ItemPermissions,
     ItemRubric,
     PermissionOption,
+    RoleFunctionalityPermissionsMap,
+    RoleSummary,
     RubricCriterion,
     WidgetInput,
 } from "../types";
@@ -30,6 +33,8 @@ import {
     mockLevels,
     mockItemPermissions,
     mockPermissionOptions,
+    mockRoleFunctionalityPermissions,
+    mockRoles,
     mockRubrics,
     mockStudents,
     mockWidgets,
@@ -68,6 +73,107 @@ interface ApiUser {
     name?: string;
     username?: string;
     fullName?: string;
+}
+
+interface ApiRole {
+    roleCode?: string;
+    role_code?: string;
+    roleName?: string;
+    role_name?: string;
+    description?: string | null;
+}
+
+const ROLE_FUNC_PERMS_STORAGE_KEY = "fm_role_functionality_permissions_v2";
+const DEPT_FUNCS_STORAGE_KEY = "fm_department_functionalities_v1";
+const ATTENDANCE_UPDATED_EVENT = "fm-attendance-updated";
+
+function notifyAttendanceStoreUpdated(): void {
+    window.dispatchEvent(new Event(ATTENDANCE_UPDATED_EVENT));
+}
+
+function readStoredDepartmentAssignments(): DepartmentFunctionality[] {
+    try {
+        const raw = localStorage.getItem(DEPT_FUNCS_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw) as DepartmentFunctionality[];
+            if (Array.isArray(parsed)) {
+                return parsed;
+            }
+        }
+    } catch {
+        return mockAssignments.map((entry) => ({ ...entry }));
+    }
+    const seeded = mockAssignments.map((entry) => ({ ...entry }));
+    try {
+        localStorage.setItem(DEPT_FUNCS_STORAGE_KEY, JSON.stringify(seeded));
+    } catch {
+        return seeded;
+    }
+    return seeded;
+}
+
+function writeStoredDepartmentAssignments(rows: DepartmentFunctionality[]): void {
+    mockAssignments.splice(0, mockAssignments.length, ...rows.map((entry) => ({ ...entry })));
+    updateMockFunctionalityCounts();
+    try {
+        localStorage.setItem(DEPT_FUNCS_STORAGE_KEY, JSON.stringify(rows));
+    } catch {
+        notifyAttendanceStoreUpdated();
+        return;
+    }
+    notifyAttendanceStoreUpdated();
+}
+
+function mergeDepartmentAssignmentsForFunctionality(
+    functionalityId: number,
+    rows: DepartmentFunctionality[]
+): void {
+    const current = readStoredDepartmentAssignments().filter(
+        (entry) => entry.functionalityId !== functionalityId
+    );
+    writeStoredDepartmentAssignments([...current, ...rows]);
+}
+
+function mergeDepartmentAssignmentsForDepartment(
+    departmentId: number,
+    rows: DepartmentFunctionality[]
+): void {
+    const current = readStoredDepartmentAssignments().filter(
+        (entry) => entry.departmentId !== departmentId
+    );
+    writeStoredDepartmentAssignments([...current, ...rows]);
+}
+
+function normalizeFunctionality(entry: Functionality): Functionality {
+    return {
+        ...entry,
+        scope: entry.scope === "extra" ? "extra" : "basic",
+        departmentId: entry.departmentId ?? null,
+        departmentName: entry.departmentName ?? null,
+    };
+}
+
+function readStoredRoleFunctionalityPermissions(): RoleFunctionalityPermissionsMap {
+    try {
+        const raw = localStorage.getItem(ROLE_FUNC_PERMS_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw) as RoleFunctionalityPermissionsMap;
+            if (parsed && typeof parsed === "object") {
+                return parsed;
+            }
+        }
+    } catch {
+        return structuredClone(mockRoleFunctionalityPermissions);
+    }
+    return structuredClone(mockRoleFunctionalityPermissions);
+}
+
+function writeStoredRoleFunctionalityPermissions(map: RoleFunctionalityPermissionsMap): void {
+    try {
+        localStorage.setItem(ROLE_FUNC_PERMS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        return;
+    }
 }
 
 function setMockActive(active: boolean): void {
@@ -169,7 +275,7 @@ async function sendData<T>(method: "post" | "put" | "delete", path: string, data
 }
 
 function getAssignmentRows(functionalityId: number): DepartmentFunctionality[] {
-    return mockAssignments.filter((assignment) => assignment.functionalityId === functionalityId);
+    return readStoredDepartmentAssignments().filter((assignment) => assignment.functionalityId === functionalityId);
 }
 
 function itemForId(itemId: number): FunctionalityItem {
@@ -201,12 +307,18 @@ export const functionalityManagerService = {
     },
 
     getFunctionalities: () => requestOrMock(
-        () => getData<Functionality[]>("/functionalities"),
-        () => mockFunctionalities.map((entry) => ({ ...entry }))
+        async () => {
+            const rows = await getData<Functionality[]>("/functionalities");
+            return rows.map(normalizeFunctionality);
+        },
+        () => {
+            readStoredDepartmentAssignments();
+            return mockFunctionalities.map((entry) => ({ ...entry }));
+        }
     ),
 
     getFunctionality: (id: number) => requestOrMock(
-        () => getData<Functionality>(`/functionalities/${id}`),
+        async () => normalizeFunctionality(await getData<Functionality>(`/functionalities/${id}`)),
         () => {
             const functionality = mockFunctionalities.find((entry) => entry.id === id);
             if (!functionality) throw new Error("Functionality was not found.");
@@ -215,14 +327,41 @@ export const functionalityManagerService = {
     ),
 
     saveFunctionality: (input: FunctionalityInput, id?: number) => requestOrMock(
-        () => id
-            ? sendData<Functionality>("put", `/functionalities/${id}`, input)
-            : sendData<Functionality>("post", "/functionalities", input),
+        async () => normalizeFunctionality(
+            id
+                ? await sendData<Functionality>("put", `/functionalities/${id}`, input)
+                : await sendData<Functionality>("post", "/functionalities", input)
+        ),
         () => {
+            const personalDept = input.scope === "extra" && input.departmentId
+                ? mockDepartments.find((dept) => dept.id === input.departmentId) ?? null
+                : null;
+            const resolvedDepartmentId = input.scope === "extra" ? (personalDept?.id ?? input.departmentId ?? null) : null;
+            const resolvedDepartmentName = input.scope === "extra" ? (personalDept?.name ?? null) : null;
+
             if (id) {
                 const current = mockFunctionalities.find((entry) => entry.id === id);
                 if (!current) throw new Error("Functionality was not found.");
-                Object.assign(current, input);
+                Object.assign(current, input, {
+                    departmentId: resolvedDepartmentId,
+                    departmentName: resolvedDepartmentName,
+                });
+                if (current.scope === "extra" && resolvedDepartmentId) {
+                    const hasAssignment = mockAssignments.some(
+                        (entry) => entry.functionalityId === id && entry.departmentId === resolvedDepartmentId
+                    );
+                    if (!hasAssignment) {
+                        mockAssignments.push({
+                            id: mockAssignments.length + 1,
+                            departmentId: resolvedDepartmentId,
+                            departmentName: resolvedDepartmentName ?? "Department",
+                            functionalityId: id,
+                            itemLabel: "Task",
+                            isEnabled: true,
+                        });
+                    }
+                    updateMockFunctionalityCounts();
+                }
                 for (const item of mockItems.filter((entry) => entry.functionalityId === id)) {
                     item.functionalityName = input.name;
                 }
@@ -231,13 +370,27 @@ export const functionalityManagerService = {
                 }
                 return current;
             }
+            const newId = createMockFunctionalityId();
             const functionality: Functionality = {
                 ...input,
-                id: createMockFunctionalityId(),
-                departmentCount: 0,
+                id: newId,
+                departmentId: resolvedDepartmentId,
+                departmentName: resolvedDepartmentName,
+                departmentCount: resolvedDepartmentId ? 1 : 0,
                 itemCount: 0,
             };
             mockFunctionalities.push(functionality);
+            if (functionality.scope === "extra" && resolvedDepartmentId) {
+                mockAssignments.push({
+                    id: mockAssignments.length + 1,
+                    departmentId: resolvedDepartmentId,
+                    departmentName: resolvedDepartmentName ?? "Department",
+                    functionalityId: newId,
+                    itemLabel: "Task",
+                    isEnabled: true,
+                });
+                updateMockFunctionalityCounts();
+            }
             return functionality;
         }
     ),
@@ -252,17 +405,55 @@ export const functionalityManagerService = {
         }
     ),
 
-    getDepartments: () => requestOrMock(
-        async () => {
+    getDepartments: async (): Promise<{ id: number; name: string }[]> => {
+        try {
             const rows = await getData<ApiDepartment[]>("/departments");
-            return rows.flatMap((department) => {
+            const mapped = rows.flatMap((department) => {
                 const id = department.departmentId ?? department.id;
                 const name = department.departmentName ?? department.name;
                 return id !== undefined && name ? [{ id, name }] : [];
             });
-        },
-        () => mockDepartments
-    ),
+            if (mapped.length > 0) return mapped;
+        } catch {
+            return mockDepartments;
+        }
+        return mockDepartments;
+    },
+
+    getRoles: async (): Promise<RoleSummary[]> => {
+        try {
+            const rows = await getData<ApiRole[]>("/roles");
+            const mapped = rows.flatMap((role) => {
+                const roleCode = role.roleCode ?? role.role_code;
+                const roleName = role.roleName ?? role.role_name ?? roleCode;
+                return roleCode && roleName
+                    ? [{ roleCode, roleName, description: role.description ?? null }]
+                    : [];
+            });
+            if (mapped.length > 0) return mapped;
+        } catch {
+            return mockRoles;
+        }
+        return mockRoles;
+    },
+
+    getRoleFunctionalityPermissions: async (): Promise<RoleFunctionalityPermissionsMap> => {
+        return readStoredRoleFunctionalityPermissions();
+    },
+
+    saveRoleFunctionalityPermissions: async (
+        roleCode: string,
+        permissions: Record<number, FunctionalityPermissionActions>
+    ): Promise<RoleFunctionalityPermissionsMap> => {
+        const current = readStoredRoleFunctionalityPermissions();
+        const next: RoleFunctionalityPermissionsMap = {
+            ...current,
+            [roleCode]: permissions,
+        };
+        writeStoredRoleFunctionalityPermissions(next);
+        Object.assign(mockRoleFunctionalityPermissions, next);
+        return next;
+    },
 
     getSections: () => requestOrMock(
         async () => {
@@ -281,7 +472,11 @@ export const functionalityManagerService = {
     ),
 
     getDepartmentFunctionalities: (functionalityId: number) => requestOrMock(
-        () => getData<DepartmentFunctionality[]>(`/functionalities/${functionalityId}/departments`),
+        async () => {
+            const rows = await getData<DepartmentFunctionality[]>(`/functionalities/${functionalityId}/departments`);
+            mergeDepartmentAssignmentsForFunctionality(functionalityId, rows);
+            return rows;
+        },
         () => getAssignmentRows(functionalityId)
     ),
 
@@ -304,66 +499,104 @@ export const functionalityManagerService = {
                     isEnabled: assignment.isEnabled,
                 })
             ));
-            return getData<DepartmentFunctionality[]>(`/functionalities/${functionalityId}/departments`);
+            const rows = await getData<DepartmentFunctionality[]>(`/functionalities/${functionalityId}/departments`);
+            mergeDepartmentAssignmentsForFunctionality(functionalityId, rows);
+            return rows;
         },
-        () => {
-            for (let index = mockAssignments.length - 1; index >= 0; index -= 1) {
-                if (mockAssignments[index].functionalityId === functionalityId) mockAssignments.splice(index, 1);
+        async () => {
+            const knownDepartments = await functionalityManagerService.getDepartments();
+            const deptNameById = new Map<number, string>(knownDepartments.map((d) => [d.id, d.name]));
+            for (const d of mockDepartments) {
+                if (!deptNameById.has(d.id)) deptNameById.set(d.id, d.name);
             }
+            const nextRows: DepartmentFunctionality[] = [];
+            let nextId = readStoredDepartmentAssignments().reduce((max, row) => Math.max(max, row.id), 0) + 1;
+
             for (const assignment of assignments) {
-                const department = mockDepartments.find((entry) => entry.id === assignment.departmentId);
-                if (!department) continue;
-                mockAssignments.push({
-                    id: mockAssignments.length + 1,
-                    departmentId: department.id,
-                    departmentName: department.name,
+                const deptName = deptNameById.get(assignment.departmentId) ?? `Department #${assignment.departmentId}`;
+                nextRows.push({
+                    id: nextId,
+                    departmentId: assignment.departmentId,
+                    departmentName: deptName,
                     functionalityId,
                     itemLabel: assignment.itemLabel,
                     isEnabled: assignment.isEnabled,
                 });
+                nextId += 1;
                 for (const item of mockItems) {
-                    if (item.functionalityId === functionalityId && item.departmentId === department.id) {
+                    if (item.functionalityId === functionalityId && item.departmentId === assignment.departmentId) {
                         item.itemLabel = assignment.itemLabel;
                     }
                 }
             }
-            updateMockFunctionalityCounts();
+            mergeDepartmentAssignmentsForFunctionality(functionalityId, nextRows);
             return getAssignmentRows(functionalityId);
         }
     ),
 
     getFunctionalitiesByDepartment: (departmentId: number) => requestOrMock(
-        () => getData<DepartmentFunctionality[]>(`/departments/${departmentId}/functionalities`),
-        () => mockAssignments.filter((entry) => entry.departmentId === departmentId)
+        async () => {
+            const rows = await getData<DepartmentFunctionality[]>(`/departments/${departmentId}/functionalities`);
+            mergeDepartmentAssignmentsForDepartment(departmentId, rows);
+            return rows;
+        },
+        () => readStoredDepartmentAssignments().filter((entry) => entry.departmentId === departmentId)
     ),
 
     setFunctionalitiesByDepartment: (
         departmentId: number,
         assignments: DepartmentFunctionalityItemAssignment[]
     ) => requestOrMock(
-        () => sendData("put", `/departments/${departmentId}/functionalities`, { functionalities: assignments }),
-        () => {
+        async () => {
+            const rows = await sendData<DepartmentFunctionality[]>(
+                "put",
+                `/departments/${departmentId}/functionalities`,
+                { functionalities: assignments }
+            );
+            if (Array.isArray(rows)) {
+                mergeDepartmentAssignmentsForDepartment(departmentId, rows);
+            }
+            return rows;
+        },
+        async () => {
+            const knownDepartments = await functionalityManagerService.getDepartments();
+            const deptName =
+                knownDepartments.find((d) => d.id === departmentId)?.name ??
+                mockDepartments.find((d) => d.id === departmentId)?.name ??
+                `Department #${departmentId}`;
+
+            const existingRows = readStoredDepartmentAssignments().filter(
+                (entry) => entry.departmentId === departmentId
+            );
+            let nextId = readStoredDepartmentAssignments().reduce((max, row) => Math.max(max, row.id), 0) + 1;
+            const updatedDeptRows = existingRows.map((entry) => ({ ...entry }));
+
             for (const item of assignments) {
-                const existing = mockAssignments.find(
-                    (entry) => entry.departmentId === departmentId && entry.functionalityId === item.functionalityId
-                );
+                const existing = updatedDeptRows.find((entry) => entry.functionalityId === item.functionalityId);
                 if (existing) {
                     existing.isEnabled = item.isEnabled;
                     existing.itemLabel = item.itemLabel;
                 } else {
-                    const dept = mockDepartments.find((d) => d.id === departmentId);
-                    mockAssignments.push({
-                        id: mockAssignments.length + 1,
+                    updatedDeptRows.push({
+                        id: nextId,
                         departmentId,
-                        departmentName: dept?.name ?? "Department",
+                        departmentName: deptName,
                         functionalityId: item.functionalityId,
                         itemLabel: item.itemLabel,
                         isEnabled: item.isEnabled,
                     });
+                    nextId += 1;
                 }
             }
-            updateMockFunctionalityCounts();
-            return mockAssignments.filter((entry) => entry.departmentId === departmentId);
+
+            if (assignments.length === 0) {
+                for (const row of updatedDeptRows) {
+                    row.isEnabled = false;
+                }
+            }
+
+            mergeDepartmentAssignmentsForDepartment(departmentId, updatedDeptRows);
+            return updatedDeptRows;
         }
     ),
 

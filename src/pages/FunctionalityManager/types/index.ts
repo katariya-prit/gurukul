@@ -1,4 +1,5 @@
 export type EvaluatorType = "ai" | "teacher" | "both";
+export type FunctionalityScope = "basic" | "extra";
 export type PromoteMode = "auto" | "manual";
 export type WidgetType = "levelBadge" | "progressRing" | "recentMarks" | "growthChart" | "itemStats";
 
@@ -16,6 +17,9 @@ export interface Functionality {
     icon: string | null;
     themeColor: string | null;
     evaluatorType: EvaluatorType;
+    scope: FunctionalityScope;
+    departmentId: number | null;
+    departmentName: string | null;
     isActive: boolean;
     departmentCount: number;
     itemCount: number;
@@ -110,8 +114,25 @@ export interface FunctionalityInput {
     icon: string | null;
     themeColor: string | null;
     evaluatorType: EvaluatorType;
+    scope: FunctionalityScope;
+    departmentId: number | null;
     isActive: boolean;
 }
+
+export interface RoleSummary {
+    roleCode: string;
+    roleName: string;
+    description: string | null;
+}
+
+export interface FunctionalityPermissionActions {
+    view: boolean;
+    create: boolean;
+    edit: boolean;
+    delete: boolean;
+}
+
+export type RoleFunctionalityPermissionsMap = Record<string, Record<number, FunctionalityPermissionActions>>;
 
 export interface ItemInput {
     functionalityId: number;

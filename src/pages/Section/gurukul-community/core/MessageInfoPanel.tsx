@@ -40,7 +40,7 @@ export function MessageInfoPanel({ dark, cv, actions, messages, me, isGroup, mem
     };
 
     const img = !!m.file && isImageMime(m.file.mime);
-    const data = m.file && img ? loadFileData(m.id) : null;
+    const data = m.file && img ? (m.file.thumb_url || m.file.url || loadFileData(m.id)) : null;
     const allRead = recipients.length > 0 && recipients.every((s) => r[s]);
     const readBy = recipients.filter((s) => r[s]).sort((a, b) => r[b] - r[a]);
     const notRead = recipients.filter((s) => !r[s]);

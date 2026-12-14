@@ -13,6 +13,10 @@ import DepartmentProgressView from "../../components/Prograce-Cards/Departmentpr
 import SectionProgressCard from "../../components/Prograce-Cards/SectionProgressCard";
 import UserProgressCard from "../../components/Prograce-Cards/Userprogresscard";
 import SearchableDropdown from "../../components/common/SearchableDropdown";
+import AiInsightsPanel from "../../components/dashboard/AiInsightsPanel";
+import LevelPredictionList from "../../components/dashboard/LevelPredictionList";
+import AtRiskList from "../../components/dashboard/AtRiskList";
+import AiStatusCard from "../../components/dashboard/AiStatusCard";
 import type { AuthUser } from "../../Types/Role-create";
 
 const SUPER_ADMIN = "SUPER_ADMIN";
@@ -83,6 +87,20 @@ export default function ProgressDashboard() {
     const [departmentData, setDepartmentData] = useState<DepartmentProgress | null>(null);
     const [sectionData, setSectionData] = useState<SectionProgress | null>(null);
     const [userData, setUserData] = useState<UserProgress | null>(null);
+    const [activeAiSectionId, setActiveAiSectionId] = useState<number>(1);
+
+    const activeSectionIds = departmentData
+        ? departmentData.sections.map((s) => s.section_id)
+        : sectionData
+        ? [sectionData.section_id]
+        : [1, 2, 3, 4];
+    const activeSectionKey = activeSectionIds.join(",");
+
+    useEffect(() => {
+        if (activeSectionIds.length > 0 && !activeSectionIds.includes(activeAiSectionId)) {
+            setActiveAiSectionId(activeSectionIds[0]);
+        }
+    }, [activeSectionKey]);
 
     useEffect(() => {
         const stored = localStorage.getItem("user");
@@ -163,16 +181,16 @@ export default function ProgressDashboard() {
     return (
         <div
             className={`min-h-screen transition-colors duration-300 ${theme
-                    ? "bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800"
-                    : "bg-gradient-to-br from-gray-50 via-white to-gray-100"
+                    ? "bg-linear-to-br from-slate-950 via-slate-900 to-slate-800"
+                    : "bg-linear-to-br from-gray-50 via-white to-gray-100"
                 }`}
         >
             <div className="max-w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-8">
                 {/* Premium Header */}
                 <div
                     className={`rounded-3xl border backdrop-blur-xl transition-all duration-300 ${theme
-                            ? "bg-gradient-to-br from-slate-800/40 to-slate-900/40 border-slate-700/50 shadow-2xl shadow-blue-900/20"
-                            : "bg-gradient-to-br from-white/80 to-gray-50/80 border-gray-200/60 shadow-xl shadow-gray-200/40"
+                            ? "bg-linear-to-br from-slate-800/40 to-slate-900/40 border-slate-700/50 shadow-2xl shadow-blue-900/20"
+                            : "bg-linear-to-br from-white/80 to-gray-50/80 border-gray-200/60 shadow-xl shadow-gray-200/40"
                         }`}
                 >
                     <div className="px-6 sm:px-8 py-6 sm:py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
@@ -180,8 +198,8 @@ export default function ProgressDashboard() {
                         <div className="flex items-center gap-4">
                             <div
                                 className={`flex items-center justify-center w-14 h-14 rounded-2xl shrink-0 transition-all duration-300 ${theme
-                                        ? "bg-gradient-to-br from-blue-500/20 to-cyan-500/20 text-blue-300 shadow-lg shadow-blue-500/20"
-                                        : "bg-gradient-to-br from-red-500/10 to-orange-500/10 text-red-600 shadow-lg shadow-red-200/40"
+                                        ? "bg-linear-to-br from-blue-500/20 to-cyan-500/20 text-blue-300 shadow-lg shadow-blue-500/20"
+                                        : "bg-linear-to-br from-red-500/10 to-orange-500/10 text-red-600 shadow-lg shadow-red-200/40"
                                     }`}
                             >
                                 <HiOutlineChartBar size={24} className="font-bold" />
@@ -257,6 +275,74 @@ export default function ProgressDashboard() {
                                 No section assigned to your account.
                             </p>
                         )}
+
+                        {activeSectionIds.length > 0 &&
+                            (user.roleCode === SUPER_ADMIN ||
+                                user.roleCode === DEPARTMENT_HEAD ||
+                                user.roleCode === SECTION_HEAD) && (
+                                <section className="space-y-6 pt-6 border-t border-slate-700/30">
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                        <div>
+                                            <h2
+                                                className={`text-xl font-bold tracking-tight ${
+                                                    theme ? "text-white" : "text-gray-900"
+                                                }`}
+                                            >
+                                                AI Growth & Level Predictions
+                                            </h2>
+                                            <p
+                                                className={`text-xs mt-0.5 ${
+                                                    theme ? "text-gray-400" : "text-gray-500"
+                                                }`}
+                                            >
+                                                Machine learning forecasts for upcoming level completion and student retention
+                                            </p>
+                                        </div>
+
+                                        {activeSectionIds.length > 1 && (
+                                            <div
+                                                className={`flex flex-wrap gap-1 rounded-xl border p-1 ${
+                                                    theme
+                                                        ? "border-gray-700/80 bg-gray-800/70"
+                                                        : "border-gray-200 bg-white/80"
+                                                }`}
+                                            >
+                                                {activeSectionIds.map((id) => (
+                                                    <button
+                                                        key={id}
+                                                        type="button"
+                                                        onClick={() => setActiveAiSectionId(id)}
+                                                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                                                            activeAiSectionId === id
+                                                                ? theme
+                                                                    ? "bg-blue-600 text-white"
+                                                                    : "bg-[#9b001c] text-white"
+                                                                : theme
+                                                                ? "text-gray-400 hover:text-gray-200"
+                                                                : "text-gray-500 hover:text-gray-800"
+                                                        }`}
+                                                    >
+                                                        Section {id}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
+                                        <div className="space-y-5 xl:col-span-5">
+                                            <AiStatusCard />
+                                            <AiInsightsPanel sectionIds={activeSectionIds} />
+                                        </div>
+                                        <div className="xl:col-span-4">
+                                            <LevelPredictionList sectionId={activeAiSectionId} maxItems={8} />
+                                        </div>
+                                        <div className="xl:col-span-3">
+                                            <AtRiskList sectionId={activeAiSectionId} maxItems={8} />
+                                        </div>
+                                    </div>
+                                </section>
+                            )}
                     </>
                 )}
             </div>

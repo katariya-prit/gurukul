@@ -58,7 +58,7 @@ export function InfoMedia({ c }: { c: InfoCtx }) {
                                 {heading(label)}
                                 <div className="grid grid-cols-3 gap-1.5 px-3">
                                     {list.map((it) => {
-                                        const data = loadFileData(it.msg.id);
+                                        const data = it.msg.file?.thumb_url || it.msg.file?.url || loadFileData(it.msg.id);
                                         const priv = getShared(it.convKey).advPrivacy;
                                         return (
                                             <button

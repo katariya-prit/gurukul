@@ -7,6 +7,7 @@ import LegacyItemEditorRedirect from "./components/LegacyItemEditorRedirect";
 const EnrollmentPage = lazy(() => import("./pages/EnrollmentPage"));
 const FunctionalitiesPage = lazy(() => import("./pages/FunctionalitiesPage"));
 const FunctionalityDepartmentsPage = lazy(() => import("./pages/FunctionalityDepartmentsPage"));
+const FunctionalityRolePermissionsPage = lazy(() => import("./pages/FunctionalityRolePermissionsPage"));
 const ItemsPage = lazy(() => import("./pages/ItemsPage"));
 const LevelsPage = lazy(() => import("./pages/LevelsPage"));
 const LevelsHomePage = lazy(() => import("./pages/LevelsHomePage"));
@@ -20,12 +21,15 @@ export const functionalityManagerRoutes: RouteObject[] = [
     {
         element: <FunctionalityManagerGuard />,
         children: [
-            { index: true, element: <Navigate to="functionalities" replace /> },
+            { index: true, element: <Navigate to="basic" replace /> },
             {
                 element: <FunctionalityManagerLayout />,
                 children: [
-                    { path: "functionalities", element: <FunctionalitiesPage /> },
+                    { path: "basic", element: <FunctionalitiesPage scope="basic" /> },
+                    { path: "extra", element: <FunctionalitiesPage scope="extra" /> },
+                    { path: "functionalities", element: <Navigate to="/dashboard/functionality-manager/basic" replace /> },
                     { path: "functionalities/:id/departments", element: <FunctionalityDepartmentsPage /> },
+                    { path: "management/permissions", element: <FunctionalityRolePermissionsPage /> },
                     { path: "items", element: <ItemsPage /> },
                     { path: "rubrics", element: <RubricsHomePage /> },
                     { path: "rubrics/:itemId", element: <RubricPage /> },

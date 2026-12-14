@@ -98,7 +98,7 @@ export function MessageDialogs({ dark, cv, actions, me, isGroup, meAdmin }: Prop
                 <button
                     onClick={() => forwardMessage(m, fwdSel)}
                     disabled={!fwdSel.length}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white shadow-lg transition-all active:scale-[.99] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold text-white shadow-lg transition-all active:scale-[.99] disabled:cursor-not-allowed disabled:opacity-40 md:min-h-0"
                     style={{ background: cv.accentGradient }}
                 >
                     <IoSend />

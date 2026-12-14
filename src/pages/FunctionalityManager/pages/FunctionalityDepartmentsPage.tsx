@@ -41,9 +41,12 @@ export default function FunctionalityDepartmentsPage() {
                 title={`${functionality?.name ?? "Functionality"} departments`}
                 description="Choose which departments can use this functionality and configure their item labels."
                 actions={
-                    <Link to="/dashboard/functionality-manager/functionalities" className="w-full sm:w-auto">
+                    <Link
+                        to={`/dashboard/functionality-manager/${functionality?.scope === "extra" ? "extra" : "basic"}`}
+                        className="w-full sm:w-auto"
+                    >
                         <Button leftIcon={<LuArrowLeft />} className="min-h-[44px] w-full sm:w-auto">
-                            Back to functionalities
+                            Back to {functionality?.scope === "extra" ? "extra" : "basic"}
                         </Button>
                     </Link>
                 }

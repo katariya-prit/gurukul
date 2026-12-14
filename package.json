@@ -15,6 +15,7 @@
     "@capacitor/cli": "^8.6.0",
     "@capacitor/core": "^8.6.0",
     "@floating-ui/react-dom": "^2.1.9",
+    "@ishubhamx/panchangam-js": "^3.0.0",
     "@tailwindcss/vite": "^4.3.1",
     "@types/three": "^0.185.4",
     "@vidstack/react": "^1.12.13",

@@ -22,6 +22,8 @@ import { MessageMenuHost } from "./MessageMenu";
 import { MediaLightbox } from "./MediaLightbox";
 import type { InfoCtx } from "./info-views/infoTypes";
 import type { TypingEntry } from "../hooks/Usetyping";
+import type { ChatUploadConfig } from "../utils/api";
+import type { ChatGroupData } from "../utils/api";
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 
@@ -30,7 +32,9 @@ export type ChatAreaProps = {
     isStudent: boolean;
     convKey: string | null;
     activeGroup: GroupData | null;
+    activeChatGroup: ChatGroupData | null;
     activePeer: DirUser | null;
+    onlineUsers: ReadonlySet<string>;
     chatTitle: string;
     groupsOfUser: (suid: string) => GroupData[];
     activeMembers: any[];
@@ -89,11 +93,18 @@ export type ChatAreaProps = {
     onStar: (id: string) => void;
     onOpenMedia: (id: string, list?: MediaItem[]) => void;
     onDownload: (m: ChatMessage) => void;
+    onRetryMessage: (m: ChatMessage) => void;
     onSend: (text: string, files: File[]) => Promise<boolean>;
+    uploadConfig?: ChatUploadConfig | null;
     onPersistChatTheme: (id: string, applyToAll: boolean) => void;
     onApplyMute: (choice: any) => void;
     onApplyTtl: (ms: number) => void;
     onTogglePrivacy: () => void;
+    onLeaveGroup: () => void;
+    onEditGroupName: () => void;
+    onEditGroupDescription: () => void;
+    onRemoveMember: (suid: string) => void;
+    onEditGroupPhoto: (file: File) => void;
     onExportChat: () => void;
     onClearChat: () => void;
     onDeleteChat: () => void;
@@ -112,7 +123,11 @@ export type ChatAreaProps = {
 };
 
 export function ChatArea(p: ChatAreaProps) {
-    const { dark, convKey, activeGroup, activePeer, msg, me, shared, meta, now } = p;
+    const { dark, convKey, activeGroup, activeChatGroup, activePeer, msg, me, shared, meta, now, onlineUsers } = p;
+    const closeInfo = () => {
+        if (window.matchMedia("(max-width: 767px)").matches) window.history.back();
+        else p.setInfoOpen(false);
+    };
 
     /* ---------------- empty state ---------------- */
     if (!convKey) {
@@ -143,6 +158,7 @@ export function ChatArea(p: ChatAreaProps) {
     const isGroup = !!activeGroup;
     const title = p.chatTitle;
     const members = isGroup ? p.activeMembers : [];
+    const groupOnlineCount = new Set(members.map((member) => String(member.suid)).filter((suid) => onlineUsers.has(suid))).size;
     const peerGroups = activePeer ? p.groupsOfUser(activePeer.suid) : [];
     const subtitle = isGroup
         ? members.map((m) => m.name).join(", ")
@@ -160,7 +176,7 @@ export function ChatArea(p: ChatAreaProps) {
 
     const ctx: InfoCtx = {
         dark, cv, surface, subText, isGroup, title,
-        activeGroup, activePeer, peerGroups, members,
+        activeGroup, activeChatGroup, activePeer, peerGroups, members,
         adminMembers: members.filter(isAdminMember), isAdminMember,
         me, directory: p.directory, now, shared, meta,
         meAdmin: p.meAdmin, mutedNow,
@@ -176,10 +192,15 @@ export function ChatArea(p: ChatAreaProps) {
         onConfirmAddMembers: p.onConfirmAddMembers, onAcceptRequest: p.onAcceptRequest, onRejectRequest: p.onRejectRequest,
         copyInviteLink: p.copyInviteLink, openDirectChat: p.openDirectChat, openGroupChat: p.openGroupChat,
         onJumpToMessage: p.onJumpToMessage,
+        onLeaveGroup: p.onLeaveGroup,
+        onEditGroupName: p.onEditGroupName,
+        onEditGroupDescription: p.onEditGroupDescription,
+        onRemoveMember: p.onRemoveMember,
+        onEditGroupPhoto: p.onEditGroupPhoto,
     };
 
     return (
-        <div className="flex flex-1 min-w-0 min-h-0">
+        <div className="flex min-w-0 flex-1 min-h-0">
             <style>{`
                 @keyframes gkInfoIn { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: translateX(0); } }
                 @keyframes gkDialogIn { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
@@ -205,11 +226,27 @@ export function ChatArea(p: ChatAreaProps) {
                     title={title}
                     subtitle={subtitle}
                     typingLabel={p.typingLabel}
-                    avatar={activePeer?.avatar}
+                    avatar={isGroup ? activeChatGroup?.avatar_url : activePeer?.avatar}
                     superBadge={activePeer?.isSuper}
-                    onBack={p.onCloseChat}
+                    peerOnline={!!activePeer && onlineUsers.has(activePeer.suid)}
+                    groupOnlineCount={groupOnlineCount}
+                    onBack={() => {
+                        if (window.matchMedia("(max-width: 767px)").matches) window.history.back();
+                        else p.onCloseChat();
+                    }}
                     onOpenInfo={() => {
                         p.setInfoView("main");
+                        if (window.matchMedia("(max-width: 767px)").matches) {
+                            window.history.pushState(
+                                {
+                                    ...(typeof window.history.state === "object" && window.history.state !== null
+                                        ? window.history.state
+                                        : {}),
+                                    gurukulCommunityScreen: "info",
+                                },
+                                "",
+                            );
+                        }
                         p.setInfoOpen(true);
                     }}
                 />
@@ -240,6 +277,7 @@ export function ChatArea(p: ChatAreaProps) {
                     onJump={p.onJumpToMessage}
                     onOpenMedia={(id) => p.onOpenMedia(id)}
                     onDownload={p.onDownload}
+                    onRetry={p.onRetryMessage}
                 />
 
                 <footer
@@ -258,6 +296,7 @@ export function ChatArea(p: ChatAreaProps) {
                             onSend={p.onSend}
                             onTyping={p.onComposerInput}
                             onTypingStop={p.onComposerStop}
+                            uploadConfig={p.uploadConfig}
                         />
                     ) : (
                         <div className={`flex items-center justify-center gap-2 py-3 text-xs font-medium ${subText}`}>
@@ -268,7 +307,7 @@ export function ChatArea(p: ChatAreaProps) {
                 </footer>
 
                 {/* Group / Contact info overlay */}
-                {p.infoOpen && <ChatInfoDrawer c={ctx} infoView={p.infoView} onClose={() => p.setInfoOpen(false)} />}
+                {p.infoOpen && <ChatInfoDrawer c={ctx} infoView={p.infoView} onClose={closeInfo} />}
 
                 {/* Message info (from the message menu) */}
                 <MessageInfoPanel
@@ -297,6 +336,7 @@ export function ChatArea(p: ChatAreaProps) {
                     onApplyTtl={p.onApplyTtl}
                     onClearChat={p.onClearChat}
                     onDeleteChat={p.onDeleteChat}
+                    onLeaveGroup={p.onLeaveGroup}
                 />
 
                 <MessageDialogs dark={dark} cv={cv} actions={msg} me={me} isGroup={isGroup} meAdmin={p.meAdmin} />

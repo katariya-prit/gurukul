@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { ChatMessage } from "../types";
-import { markPeerRead } from "../utils/api";
+import { markGroupRead, markPeerRead } from "../utils/api";
 
 type Params = {
     convKey: string | null;
     peerId: string | null;
+    groupId: number | null;
     meSuid: string;
     messages: ChatMessage[];
     enabled: boolean;
     onMarked: () => void;
 };
 
-export function useReadReceipts({ convKey, peerId, meSuid, messages, enabled, onMarked }: Params): void {
+export function useReadReceipts({ convKey, peerId, groupId, meSuid, messages, enabled, onMarked }: Params): void {
     const latestIncoming = messages.reduce((latest, message) => {
         if (message.sender_suid === meSuid || message.deleted || !/^\d+$/.test(message.id)) return latest;
         const id = Number(message.id);
@@ -21,8 +22,8 @@ export function useReadReceipts({ convKey, peerId, meSuid, messages, enabled, on
     const latestIncomingRef = useRef(latestIncoming);
     latestIncomingRef.current = latestIncoming;
 
-    const stateRef = useRef({ convKey, peerId, enabled, onMarked });
-    stateRef.current = { convKey, peerId, enabled, onMarked };
+    const stateRef = useRef({ convKey, peerId, groupId, enabled, onMarked });
+    stateRef.current = { convKey, peerId, groupId, enabled, onMarked };
 
     const lastSentRef = useRef(new Map<string, number>());
     const retryAfterRef = useRef(new Map<string, number>());
@@ -37,7 +38,7 @@ export function useReadReceipts({ convKey, peerId, meSuid, messages, enabled, on
         if (timerRef.current !== null) window.clearTimeout(timerRef.current);
         timerRef.current = null;
         const current = stateRef.current;
-        if (!current.enabled || !current.convKey || !current.peerId || document.visibilityState !== "visible") return;
+        if (!current.enabled || !current.convKey || (!current.peerId && current.groupId === null) || document.visibilityState !== "visible") return;
         const key = current.convKey;
         const latest = latestIncomingRef.current;
         if (latest <= (lastSentRef.current.get(key) ?? 0) || inFlightRef.current.has(key)) return;
@@ -55,12 +56,13 @@ export function useReadReceipts({ convKey, peerId, meSuid, messages, enabled, on
         const current = stateRef.current;
         const key = current.convKey;
         const peer = current.peerId;
+        const group = current.groupId;
         const upTo = latestIncomingRef.current;
         if (
             !mountedRef.current ||
             !current.enabled ||
             !key ||
-            !peer ||
+            (!peer && group === null) ||
             document.visibilityState !== "visible" ||
             upTo <= (lastSentRef.current.get(key) ?? 0) ||
             inFlightRef.current.has(key)
@@ -69,7 +71,11 @@ export function useReadReceipts({ convKey, peerId, meSuid, messages, enabled, on
         }
 
         inFlightRef.current.add(key);
-        const marked = await markPeerRead(peer, String(upTo));
+        const marked = peer
+            ? await markPeerRead(peer, String(upTo))
+            : group !== null
+                ? await markGroupRead(group, String(upTo))
+                : false;
         inFlightRef.current.delete(key);
         if (!mountedRef.current) return;
 
@@ -103,7 +109,7 @@ export function useReadReceipts({ convKey, peerId, meSuid, messages, enabled, on
             if (timerRef.current !== null) window.clearTimeout(timerRef.current);
             timerRef.current = null;
         };
-    }, [convKey, enabled, latestIncoming, peerId, schedule]);
+    }, [convKey, enabled, latestIncoming, peerId, groupId, schedule]);
 
     useEffect(() => {
         const onVisibilityChange = () => {

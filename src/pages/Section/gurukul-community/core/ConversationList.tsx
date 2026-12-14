@@ -17,6 +17,7 @@ export type ConversationListProps = {
     convKey: string | null;
     me: ChatUser;
     isStudent?: boolean;
+    onlineUsers: ReadonlySet<string>;
     directory: DirUser[];
     groups: GroupData[];
     visibleConversations: ConvItem[];
@@ -37,6 +38,7 @@ export function ConversationList({
     convKey,
     me,
     isStudent = false,
+    onlineUsers,
     directory,
     groups,
     visibleConversations,
@@ -64,7 +66,7 @@ export function ConversationList({
             <button
                 key={id}
                 onClick={() => setFilter(id)}
-                className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors
+                className={`min-h-11 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors md:min-h-0
                 ${on
                         ? dark ? "border-blue-500/40 bg-blue-600/20 text-blue-300" : "border-red-200 bg-red-50 text-red-700"
                         : dark ? "border-slate-700 text-slate-300 hover:bg-slate-800" : "border-slate-200 text-slate-600 hover:bg-slate-100"
@@ -92,7 +94,7 @@ export function ConversationList({
                 {c.kind === "group" ? (
                     <GroupAvatar dark={dark} name={c.title} size={52} />
                 ) : (
-                    <PersonAvatar dark={dark} name={c.title} avatar={c.avatar} size={52} superBadge={c.isSuper} online />
+                    <PersonAvatar dark={dark} name={c.title} avatar={c.avatar} size={52} superBadge={c.isSuper} online={onlineUsers.has(c.id)} />
                 )}
                 <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
@@ -162,7 +164,7 @@ export function ConversationList({
                         onClick={onOpenNewMessage}
                         title="New message"
                         aria-label="New message"
-                        className={`flex h-10 w-10 items-center justify-center rounded-full text-white shadow-lg transition-all active:scale-95
+                        className={`flex h-11 w-11 items-center justify-center rounded-full text-white shadow-lg transition-all active:scale-95 md:h-10 md:w-10
                         ${dark ? "bg-blue-600 hover:bg-blue-500 shadow-blue-900/40" : "bg-red-600 hover:bg-red-700 shadow-red-600/25"}`}
                     >
                         <IoCreateOutline className="text-xl" />
@@ -186,7 +188,7 @@ export function ConversationList({
                         }`}
                     />
                     {search && (
-                        <button onClick={() => setSearch("")} aria-label="Clear search">
+                        <button className="max-md:flex max-md:h-11 max-md:w-11 max-md:shrink-0 max-md:items-center max-md:justify-center" onClick={() => setSearch("")} aria-label="Clear search">
                             <IoClose className={dark ? "text-slate-400" : "text-slate-500"} />
                         </button>
                     )}
@@ -233,7 +235,7 @@ export function ConversationList({
                                             dark ? "hover:bg-slate-800/50" : "hover:bg-slate-50"
                                         }`}
                                     >
-                                        <PersonAvatar dark={dark} name={u.name} avatar={u.avatar} size={52} superBadge={u.isSuper} online />
+                                        <PersonAvatar dark={dark} name={u.name} avatar={u.avatar} size={52} superBadge={u.isSuper} online={onlineUsers.has(u.suid)} />
                                         <span className="min-w-0 flex-1">
                                             <span className={`block truncate text-sm font-semibold ${dark ? "text-slate-100" : "text-slate-900"}`}>
                                                 {u.name}

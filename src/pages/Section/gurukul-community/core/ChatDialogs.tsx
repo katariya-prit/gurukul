@@ -20,6 +20,7 @@ type Props = {
     onApplyTtl: (ms: number) => void;
     onClearChat: () => void;
     onDeleteChat: () => void;
+    onLeaveGroup: () => void;
 };
 
 /** Mute, disappearing messages, encryption, clear chat, delete chat. */
@@ -81,8 +82,25 @@ export function ChatDialogs(p: Props) {
                         </p>
                     </div>
                     <div className="px-5 pb-4 pt-2">
-                        <button onClick={close} className="w-full rounded-xl py-2.5 text-sm font-semibold text-white" style={{ background: cv.accentGradient }}>
+                        <button onClick={close} className="min-h-11 w-full rounded-xl py-2.5 text-sm font-semibold text-white md:min-h-0" style={{ background: cv.accentGradient }}>
                             Got it
+                        </button>
+                    </div>
+                </DialogShell>
+            );
+
+        case "leave":
+            return (
+                <DialogShell dark={dark} title="Leave this group?" onClose={close}>
+                    <p className={`px-5 pb-4 text-sm leading-relaxed ${dark ? "text-slate-300" : "text-slate-600"}`}>
+                        You will no longer receive messages or see this group in your chats.
+                    </p>
+                    <div className="flex justify-end gap-2 px-5 pb-4">
+                        <button onClick={close} className={`min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold md:min-h-0 ${dark ? "border-slate-700 text-slate-200" : "border-slate-200 text-slate-700"}`}>
+                            Cancel
+                        </button>
+                        <button onClick={p.onLeaveGroup} className="min-h-11 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 md:min-h-0">
+                            Leave group
                         </button>
                     </div>
                 </DialogShell>
@@ -101,11 +119,11 @@ export function ChatDialogs(p: Props) {
                     <div className="flex justify-end gap-2 px-5 pb-4">
                         <button
                             onClick={close}
-                            className={`rounded-xl border px-4 py-2 text-sm font-semibold ${dark ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 text-slate-700 hover:bg-slate-100"}`}
+                            className={`min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold md:min-h-0 ${dark ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 text-slate-700 hover:bg-slate-100"}`}
                         >
                             Cancel
                         </button>
-                        <button onClick={isDelete ? p.onDeleteChat : p.onClearChat} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
+                        <button onClick={isDelete ? p.onDeleteChat : p.onClearChat} className="min-h-11 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 md:min-h-0">
                             {isDelete ? "Delete chat" : "Clear chat"}
                         </button>
                     </div>

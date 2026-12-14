@@ -9,6 +9,8 @@ import type {
     ItemPermissions,
     ItemRubric,
     PermissionOption,
+    RoleFunctionalityPermissionsMap,
+    RoleSummary,
     RubricCriterion,
 } from "../types";
 
@@ -19,19 +21,44 @@ export const mockDepartments: DepartmentOption[] = [
     { id: 4, name: "Accounting" },
 ];
 
-const functionalitySeeds = [
-    { name: "Instrumental Marking", key: "instrumental_marking", icon: "music", evaluatorType: "both" as const },
-    { name: "Choreography Review", key: "choreography_review", icon: "sparkles", evaluatorType: "teacher" as const },
-    { name: "Coding Assessment", key: "coding_assessment", icon: "code", evaluatorType: "both" as const },
-    { name: "Accounting Practice", key: "accounting_practice", icon: "calculator", evaluatorType: "ai" as const },
+export const mockRoles: RoleSummary[] = [
+    { roleCode: "SUPER_ADMIN", roleName: "Super Admin", description: "Full access across all departments and functionalities." },
+    { roleCode: "HEAD100", roleName: "Department Head", description: "Manages assigned department works and functionalities." },
+    { roleCode: "SECHEAD101", roleName: "Section Head", description: "Manages section students and lessons." },
+    { roleCode: "STUDENT", roleName: "Student", description: "Accesses enrolled learning items and submissions." },
+    { roleCode: "USER", roleName: "User", description: "Standard portal user access." },
 ];
 
-const itemLabels = ["Instrument", "Dance Form", "Skill", "Skill"];
+export const mockRoleFunctionalityPermissions: RoleFunctionalityPermissionsMap = {
+    SUPER_ADMIN: {
+        1: { view: true, create: true, edit: true, delete: true },
+        2: { view: true, create: true, edit: true, delete: true },
+        3: { view: true, create: true, edit: true, delete: true },
+    },
+    HEAD100: {
+        1: { view: true, create: true, edit: true, delete: false },
+        2: { view: true, create: true, edit: true, delete: false },
+    },
+    SECHEAD101: {
+        1: { view: true, create: true, edit: false, delete: false },
+    },
+    STUDENT: {
+        1: { view: true, create: false, edit: false, delete: false },
+    },
+};
+
+const functionalitySeeds = [
+    { name: "Attendance", key: "attendance", icon: "calendar-check", evaluatorType: "teacher" as const, scope: "basic" as const, departmentId: null, departmentName: null },
+    { name: "Stage Sound Setup", key: "stage_sound_setup", icon: "music", evaluatorType: "teacher" as const, scope: "extra" as const, departmentId: 1, departmentName: "Music" },
+    { name: "Costume Inventory", key: "costume_inventory", icon: "sparkles", evaluatorType: "teacher" as const, scope: "extra" as const, departmentId: 2, departmentName: "Dancing" },
+];
+
+const itemLabels = ["Session", "Session", "Session", "Session"];
 const itemNames = [
-    ["Tabla", "Piano", "Vocal"],
-    ["Kathak", "Garba", "Contemporary"],
-    ["Python", "Web Design", "Networking"],
-    ["Tally", "Ledger", "Taxation"],
+    ["Morning Session", "Evening Session"],
+    ["Morning Practice", "Evening Practice"],
+    ["Lab Session", "Theory Session"],
+    ["Daily Session", "Workshop"],
 ];
 const rubricCriteria: RubricCriterion[] = [
     { key: "accuracy", label: "Accuracy", weight: 35, maxPoints: 35 },
@@ -55,12 +82,17 @@ export const mockFunctionalities: Functionality[] = functionalitySeeds.map((seed
     id: index + 1,
     key: seed.key,
     name: seed.name,
-    description: `${seed.name} tools for department learning and assessment.`,
+    description: seed.scope === "extra"
+        ? `Personal department workflow for ${seed.departmentName ?? "selected department"}.`
+        : `Track daily ${seed.name.toLowerCase()} across all departments.`,
     icon: seed.icon,
-    themeColor: ["#6366f1", "#ec4899", "#06b6d4", "#f59e0b"][index],
+    themeColor: ["#6366f1", "#10b981", "#8b5cf6"][index],
     evaluatorType: seed.evaluatorType,
+    scope: seed.scope,
+    departmentId: seed.departmentId,
+    departmentName: seed.departmentName,
     isActive: true,
-    departmentCount: mockDepartments.length,
+    departmentCount: seed.scope === "extra" ? 1 : mockDepartments.length,
     itemCount: 0,
 }));
 
@@ -72,11 +104,11 @@ export const mockWidgets: DashboardWidget[] = [
     {
         id: 1,
         functionalityId: 1,
-        functionalityName: "Instrumental Marking",
+        functionalityName: "Attendance",
         itemId: null,
         itemName: null,
         widgetType: "levelBadge",
-        title: "Current Level",
+        title: "Attendance Summary",
         config: { showPoints: true },
         roles: ["STUDENT"],
         sortOrder: 1,
@@ -85,27 +117,14 @@ export const mockWidgets: DashboardWidget[] = [
     {
         id: 2,
         functionalityId: 1,
-        functionalityName: "Instrumental Marking",
+        functionalityName: "Attendance",
         itemId: 1,
-        itemName: "Tabla",
+        itemName: "Morning Session",
         widgetType: "recentMarks",
-        title: "Recent Marks",
+        title: "Recent Attendance",
         config: { limit: 5 },
         roles: ["STUDENT", "HEAD100"],
         sortOrder: 2,
-        isActive: true,
-    },
-    {
-        id: 3,
-        functionalityId: 2,
-        functionalityName: "Choreography Review",
-        itemId: null,
-        itemName: null,
-        widgetType: "growthChart",
-        title: "Growth",
-        config: { period: "month" },
-        roles: ["STUDENT"],
-        sortOrder: 3,
         isActive: true,
     },
 ];
@@ -148,7 +167,18 @@ export const mockEnrollmentByItem = new Map<number, Set<number>>();
 
 for (let functionalityIndex = 0; functionalityIndex < functionalitySeeds.length; functionalityIndex += 1) {
     const functionality = mockFunctionalities[functionalityIndex];
-    for (let departmentIndex = 0; departmentIndex < mockDepartments.length; departmentIndex += 1) {
+    if (functionality.scope === "extra" && functionality.departmentId) {
+        mockAssignments.push({
+            id: mockAssignments.length + 1,
+            departmentId: functionality.departmentId,
+            departmentName: functionality.departmentName ?? "Department",
+            functionalityId: functionality.id,
+            itemLabel: "Task",
+            isEnabled: true,
+        });
+        continue;
+    }
+    for (let departmentIndex = 0; departmentIndex < 1; departmentIndex += 1) {
         const department = mockDepartments[departmentIndex];
         const assignment: DepartmentFunctionality = {
             id: mockAssignments.length + 1,
@@ -171,7 +201,7 @@ for (let functionalityIndex = 0; functionalityIndex < functionalitySeeds.length;
                 departmentName: department.name,
                 itemLabel: assignment.itemLabel,
                 name,
-                icon: ["music", "sparkles", "code", "calculator"][departmentIndex],
+                icon: "calendar-check",
                 isActive: true,
                 currentRubricVersion: itemId === 1 ? 2 : 1,
                 levelCount: levelSeeds.length,
@@ -245,6 +275,8 @@ export function updateMockFunctionalityCounts(): void {
         functionality.itemCount = mockItems.filter((item) => item.functionalityId === functionality.id).length;
     }
 }
+
+updateMockFunctionalityCounts();
 
 export function createMockFunctionalityId(): number {
     const id = nextFunctionalityId;

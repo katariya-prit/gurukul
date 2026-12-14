@@ -33,6 +33,7 @@ type Props = {
     onJump: (id: string) => void;
     onOpenMedia: (id: string) => void;
     onDownload: (m: ChatMessage) => void;
+    onRetry: (m: ChatMessage) => void;
 };
 
 export function ChatMessagesArea(p: Props) {
@@ -74,7 +75,7 @@ export function ChatMessagesArea(p: Props) {
             }}
             onCopy={shared.advPrivacy ? (e) => e.preventDefault() : undefined}
             onCut={shared.advPrivacy ? (e) => e.preventDefault() : undefined}
-            className={`flex-1 min-h-0 overflow-y-auto px-4 md:px-8 py-6 space-y-3 ${shared.advPrivacy ? "select-none" : ""} ${HIDE_SCROLL}`}
+            className={`min-w-0 flex-1 min-h-0 overflow-x-hidden overflow-y-auto px-4 md:overflow-x-auto md:px-8 py-6 space-y-3 ${shared.advPrivacy ? "select-none" : ""} ${HIDE_SCROLL}`}
             style={cv.wallpaper}
         >
             {(shared.ttl > 0 || shared.advPrivacy) && (
@@ -94,7 +95,7 @@ export function ChatMessagesArea(p: Props) {
 
             {p.hasEarlier && (
                 <div className="flex justify-center">
-                    <button onClick={p.onLoadEarlier} className="rounded-full border px-4 py-1.5 text-xs font-semibold shadow-sm" style={chip}>
+                    <button onClick={p.onLoadEarlier} className="min-h-11 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-sm md:min-h-0" style={chip}>
                         Load earlier messages
                     </button>
                 </div>
@@ -133,6 +134,7 @@ export function ChatMessagesArea(p: Props) {
                     onJump={p.onJump}
                     onOpenMedia={p.onOpenMedia}
                     onDownload={p.onDownload}
+                    onRetry={p.onRetry}
                 />
             ))}
 

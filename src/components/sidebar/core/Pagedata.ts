@@ -5,6 +5,7 @@ import { RiEditBoxLine } from "react-icons/ri";
 import { RxActivityLog } from "react-icons/rx";
 import { MdOutlineEvent } from "react-icons/md";
 import { SiGoogledataproc, SiGoogleearth } from "react-icons/si";
+import { LuCalendarCheck, LuClipboardCheck } from "react-icons/lu";
 import type { PermissionAction } from "./PermitionValidetor";
 
 export interface MenuItem {
@@ -101,7 +102,6 @@ export function getGroupItems(hasAccess: HasAccessFn): MenuItem[] {
     return items;
 }
 
-/** Section drilldown ma student create/list items (department + section context sathe) */
 export function getStudentSectionItems(
     hasAccess: HasAccessFn,
     departmentId: number,
@@ -120,6 +120,25 @@ export function getStudentSectionItems(
             name: "Student List",
             path: `/dashboard/departments/${departmentId}/sections/${sectionId}/student-list`,
             icon: createElement(CiCircleList),
+        });
+    }
+    return items;
+}
+
+export function getAttendanceItems(canViewMyAttendance: boolean, canManageAttendance: boolean): MenuItem[] {
+    const items: MenuItem[] = [];
+    if (canViewMyAttendance) {
+        items.push({
+            name: "My Attendance",
+            path: "/dashboard/attendance/my",
+            icon: createElement(LuCalendarCheck),
+        });
+    }
+    if (canManageAttendance) {
+        items.push({
+            name: "Attendance Management",
+            path: "/dashboard/attendance/manage",
+            icon: createElement(LuClipboardCheck),
         });
     }
     return items;

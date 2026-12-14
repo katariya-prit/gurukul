@@ -10,6 +10,8 @@ import {
     IoLockClosedOutline,
     IoPin,
     IoStar,
+    IoTimeOutline,
+    IoWarningOutline,
 } from "react-icons/io5";
 import type { ChatMessage } from "../types";
 import type { ChatVars, Tick } from "../messageTypes";
@@ -39,13 +41,17 @@ type Props = {
     onJump: (id: string) => void;
     onOpenMedia: (id: string) => void;
     onDownload: (m: ChatMessage) => void;
+    onRetry: (m: ChatMessage) => void;
 };
 
 export const MessageRow = memo(function MessageRow({
     m, day, mine, sameSender, showName, nameColor, avatar, dark, cv, starred, pinned, highlight, privacy, tick, meSuid,
-    onMenu, onReact, onJump, onOpenMedia, onDownload,
+    onMenu, onReact, onJump, onOpenMedia, onDownload, onRetry,
 }: Props) {
-    const fileData = useMemo(() => (m.file && !m.deleted ? loadFileData(m.id) : null), [m.id, m.file, m.deleted]);
+    const fileData = useMemo(() => {
+        if (!m.file || m.deleted) return null;
+        return m.file.url || loadFileData(m.id);
+    }, [m.id, m.file, m.deleted]);
     const isImg = !!m.file && isImageMime(m.file.mime);
     const pressTimer = useRef<number | null>(null);
 
@@ -130,7 +136,7 @@ export const MessageRow = memo(function MessageRow({
                                 const r = e.currentTarget.getBoundingClientRect();
                                 onMenu(m.id, r.right, r.bottom);
                             }}
-                            className="absolute right-1 top-1 z-10 flex h-6 w-6 items-center justify-center rounded-full text-base opacity-0 shadow transition-opacity focus-visible:opacity-100 group-hover/bubble:opacity-100"
+                            className="absolute right-1 top-1 z-10 flex h-11 w-11 items-center justify-center rounded-full text-base opacity-0 shadow transition-opacity focus-visible:opacity-100 group-hover/bubble:opacity-100 md:h-6 md:w-6"
                             style={{ background: mine ? cv.mine.background : cv.theirs.background, color: mine ? cv.mine.color : cv.theirs.color }}
                         >
                             <IoChevronDown />
@@ -159,7 +165,7 @@ export const MessageRow = memo(function MessageRow({
                                     <button
                                         type="button"
                                         onClick={() => onJump(m.replyTo!.id)}
-                                        className="mb-1.5 block w-full min-w-40 rounded-lg border-l-4 px-2.5 py-1.5 text-left"
+                                        className="mb-1.5 block w-full min-w-0 rounded-lg border-l-4 px-2.5 py-1.5 text-left md:min-w-40"
                                         style={{ borderColor: cv.accent, background: "rgba(127,127,127,.18)" }}
                                     >
                                         <span className="block truncate text-[11px] font-bold" style={{ color: quoteColor }}>
@@ -183,10 +189,10 @@ export const MessageRow = memo(function MessageRow({
                                                 alt={m.file.name}
                                                 draggable={false}
                                                 onContextMenu={privacy ? (e) => e.preventDefault() : undefined}
-                                                className="max-h-72 w-full min-w-44 rounded-xl object-cover"
+                                                className="max-h-72 w-full min-w-0 rounded-xl object-cover md:min-w-44"
                                             />
                                         ) : (
-                                            <span className="flex h-28 min-w-44 items-center justify-center rounded-xl bg-black/10 text-xs font-medium opacity-80">
+                                            <span className="flex h-28 min-w-0 items-center justify-center rounded-xl bg-black/10 text-xs font-medium opacity-80 md:min-w-44">
                                                 Photo unavailable
                                             </span>
                                         )}
@@ -194,7 +200,7 @@ export const MessageRow = memo(function MessageRow({
                                 )}
 
                                 {m.file && !isImg && (
-                                    <div className="mb-1 flex min-w-52 items-center gap-3 rounded-xl p-2.5" style={{ background: "rgba(127,127,127,.18)" }}>
+                                    <div className="mb-1 flex min-w-0 items-center gap-3 rounded-xl p-2.5 md:min-w-52" style={{ background: "rgba(127,127,127,.18)" }}>
                                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-black/15 text-xl">
                                             <IoDocumentTextOutline />
                                         </span>
@@ -209,14 +215,14 @@ export const MessageRow = memo(function MessageRow({
                                             onClick={() => onDownload(m)}
                                             aria-label={privacy ? "Download blocked" : `Download ${m.file.name}`}
                                             title={privacy ? "Blocked by Advanced chat privacy" : "Download"}
-                                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/15 text-lg hover:bg-black/25"
+                                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/15 text-lg hover:bg-black/25 md:h-9 md:w-9"
                                         >
                                             {privacy ? <IoLockClosedOutline /> : <IoDownloadOutline />}
                                         </button>
                                     </div>
                                 )}
 
-                                {m.text && <p className="whitespace-pre-wrap wrap-break-word">{renderText(m.text)}</p>}
+                                {m.text && <p className="whitespace-pre-wrap break-words">{renderText(m.text)}</p>}
                             </>
                         )}
 
@@ -224,7 +230,24 @@ export const MessageRow = memo(function MessageRow({
                             {pinned && <IoPin className="text-[10px]" />}
                             {starred && <IoStar className="text-[10px] text-amber-400" />}
                             {formatTime(m.time)}
-                            {mine && !m.deleted && tick && (
+                            {mine && !m.deleted && m.deliveryStatus === "pending" && (
+                                <IoTimeOutline aria-label="Sending" className="text-xs" />
+                            )}
+                            {mine && !m.deleted && m.deliveryStatus === "failed" && (
+                                <button
+                                    type="button"
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onRetry(m);
+                                    }}
+                                    aria-label="Message failed. Retry sending"
+                                    className="flex min-h-11 items-center gap-1 rounded px-1 text-[10px] font-bold text-rose-100 underline underline-offset-2 md:min-h-0"
+                                >
+                                    <IoWarningOutline className="text-sm" />
+                                    Retry
+                                </button>
+                            )}
+                            {mine && !m.deleted && m.deliveryStatus !== "pending" && m.deliveryStatus !== "failed" && tick && (
                                 <span
                                     aria-label={tick === "read" ? "Read" : tick === "delivered" ? "Delivered" : "Sent"}
                                     className="flex items-center"
@@ -244,7 +267,7 @@ export const MessageRow = memo(function MessageRow({
                                     type="button"
                                     onClick={() => onReact(m.id, r.emoji)}
                                     title={r.mine ? "Tap to remove your reaction" : `${r.count} reaction${r.count === 1 ? "" : "s"}`}
-                                    className="flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs shadow-sm"
+                                    className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full border px-1.5 py-0.5 text-xs shadow-sm md:min-h-0 md:min-w-0"
                                     style={{
                                         background: dark ? "#1e293b" : "#ffffff",
                                         color: dark ? "#e2e8f0" : "#334155",

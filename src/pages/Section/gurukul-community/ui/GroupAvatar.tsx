@@ -1,6 +1,16 @@
 import { getInitials } from "../utils/chatHelpers";
 
-export function GroupAvatar({ dark, name, size = 40 }: { dark: boolean; name: string; size?: number }) {
+export function GroupAvatar({ dark, name, size = 40, avatar }: { dark: boolean; name: string; size?: number; avatar?: string | null }) {
+    if (avatar) {
+        return (
+            <img
+                src={avatar}
+                alt={name}
+                className="shrink-0 rounded-full object-cover shadow-lg"
+                style={{ width: size, height: size }}
+            />
+        );
+    }
     return (
         <span
             style={{ width: size, height: size, fontSize: size * 0.34 }}

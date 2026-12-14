@@ -12,20 +12,30 @@ import {
     getNotifications,
     markAllNotificationsRead,
     markNotificationRead,
+    deleteNotification,
+    clearAllNotifications,
+    playNotificationChime,
     type NotificationItem,
 } from "../services/notificationService";
 import { useNotificationStream } from "../hooks/useNotificationStream";
 
+export type NotificationFilter = "active" | "all" | "chat" | "updates";
+
 interface NotificationContextValue {
     notifications: NotificationItem[];
+    filteredNotifications: NotificationItem[];
     unreadCount: number;
     isLoading: boolean;
     latestToast: NotificationItem | null;
     isCenterOpen: boolean;
     bellAnchor: HTMLElement | null;
+    activeFilter: NotificationFilter;
+    setActiveFilter: (filter: NotificationFilter) => void;
     setBellAnchor: (element: HTMLElement | null) => void;
     markRead: (id: string) => Promise<void>;
+    removeNotification: (id: string) => Promise<void>;
     markAllRead: () => Promise<void>;
+    clearAll: () => Promise<void>;
     dismissToast: (id: string) => void;
     refresh: () => Promise<void>;
     openCenter: () => void;
@@ -33,6 +43,7 @@ interface NotificationContextValue {
     toggleCenter: () => void;
     hasPageUpdate: (path: string) => boolean;
     markPageChecked: (path: string) => void;
+    playChime: () => void;
 }
 
 const NotificationContext = createContext<NotificationContextValue | undefined>(undefined);
@@ -44,13 +55,13 @@ function getStoredUserId(): string | undefined {
             return undefined;
         }
 
-        const user: any = JSON.parse(storedUser);
+        const user = JSON.parse(storedUser);
         const id = user.suid ?? user.id ?? user.userId;
         if (id !== undefined && id !== null) {
             return String(id);
         }
-    } catch (error: unknown) {
-        console.warn("Unable to read the notification user id", error);
+    } catch {
+        return undefined;
     }
 
     return undefined;
@@ -58,6 +69,18 @@ function getStoredUserId(): string | undefined {
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
     const [userId, setUserId] = useState(getStoredUserId);
+    const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+    const [unreadCount, setUnreadCount] = useState(0);
+    const [isLoading, setIsLoading] = useState(true);
+    const [latestToast, setLatestToast] = useState<NotificationItem | null>(null);
+    const [isCenterOpen, setIsCenterOpen] = useState(false);
+    const [bellAnchor, setBellAnchor] = useState<HTMLElement | null>(null);
+    const [activeFilter, setActiveFilter] = useState<NotificationFilter>("active");
+
+    const notificationsRef = useRef<NotificationItem[]>([]);
+    const liveIdsRef = useRef(new Set<string>());
+    const isCenterOpenRef = useRef(false);
+    const unreadCountRef = useRef(0);
 
     useEffect(() => {
         const syncUser = () => {
@@ -73,16 +96,6 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
             clearInterval(timer);
         };
     }, [userId]);
-    const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-    const [unreadCount, setUnreadCount] = useState(0);
-    const [isLoading, setIsLoading] = useState(true);
-    const [latestToast, setLatestToast] = useState<NotificationItem | null>(null);
-    const [isCenterOpen, setIsCenterOpen] = useState(false);
-    const [bellAnchor, setBellAnchor] = useState<HTMLElement | null>(null);
-    const notificationsRef = useRef<NotificationItem[]>([]);
-    const liveIdsRef = useRef(new Set<string>());
-    const isCenterOpenRef = useRef(false);
-    const unreadCountRef = useRef(0);
 
     const updateNotifications = useCallback(
         (
@@ -129,6 +142,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 return;
             }
 
+            playNotificationChime();
             liveIdsRef.current.add(notification.id);
             updateNotifications(
                 (current) => [notification, ...current],
@@ -145,9 +159,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const loadNotifications = () => {
-            void refresh().catch((error: unknown) => {
-                console.warn("Unable to load notifications", error);
-            });
+            void refresh().catch(() => {});
         };
 
         loadNotifications();
@@ -192,6 +204,24 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         [updateNotifications]
     );
 
+    const removeNotification = useCallback(
+        async (id: string) => {
+            const target = notificationsRef.current.find((item) => item.id === id);
+            const wasUnread = target && !target.isRead;
+            const previousUnreadCount = unreadCountRef.current;
+
+            updateNotifications(
+                (current) => current.filter((item) => item.id !== id),
+                wasUnread ? Math.max(0, previousUnreadCount - 1) : previousUnreadCount
+            );
+
+            try {
+                await deleteNotification(id);
+            } catch {}
+        },
+        [updateNotifications]
+    );
+
     const markAllRead = useCallback(async () => {
         const unreadIds = new Set(
             notificationsRef.current.filter((item) => !item.isRead).map(({ id }) => id)
@@ -221,6 +251,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         }
     }, [updateNotifications]);
 
+    const clearAll = useCallback(async () => {
+        updateNotifications(() => [], 0);
+        try {
+            await clearAllNotifications();
+        } catch {}
+    }, [updateNotifications]);
+
     const dismissToast = useCallback((id: string) => {
         setLatestToast((current) => (current?.id === id ? null : current));
     }, []);
@@ -229,9 +266,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         isCenterOpenRef.current = true;
         setIsCenterOpen(true);
         setLatestToast(null);
-        void refresh().catch((error: unknown) => {
-            console.warn("Unable to load notifications", error);
-        });
+        void refresh().catch(() => {});
     }, [refresh]);
 
     const closeCenter = useCallback(() => {
@@ -256,25 +291,27 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         }
     });
 
-    const markPageChecked = useCallback((path: string) => {
-        if (!path) return;
-        const cleanPath = path.toLowerCase();
-        setCheckedPages((prev) => {
-            const next = { ...prev, [cleanPath]: Date.now() };
-            try {
-                localStorage.setItem("gurukul_checked_pages", JSON.stringify(next));
-            } catch {}
-            return next;
-        });
+    const markPageChecked = useCallback(
+        (path: string) => {
+            if (!path) return;
+            const cleanPath = path.toLowerCase();
+            setCheckedPages((prev) => {
+                const next = { ...prev, [cleanPath]: Date.now() };
+                try {
+                    localStorage.setItem("gurukul_checked_pages", JSON.stringify(next));
+                } catch {}
+                return next;
+            });
 
-        // Also mark any matching unread notifications as read
-        const matching = notificationsRef.current.filter(
-            (n) => !n.isRead && n.link && cleanPath.startsWith(n.link.toLowerCase())
-        );
-        matching.forEach((m) => {
-            void markRead(m.id);
-        });
-    }, [markRead]);
+            const matching = notificationsRef.current.filter(
+                (n) => !n.isRead && n.link && cleanPath.startsWith(n.link.toLowerCase())
+            );
+            matching.forEach((m) => {
+                void removeNotification(m.id);
+            });
+        },
+        [removeNotification]
+    );
 
     const hasPageUpdate = useCallback(
         (path: string): boolean => {
@@ -305,17 +342,36 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         [notifications, checkedPages]
     );
 
+    const filteredNotifications = useMemo(() => {
+        switch (activeFilter) {
+            case "active":
+                return notifications.filter((n) => !n.isRead);
+            case "chat":
+                return notifications.filter((n) => n.type.toLowerCase() === "chat");
+            case "updates":
+                return notifications.filter((n) => n.type.toLowerCase() !== "chat");
+            case "all":
+            default:
+                return notifications;
+        }
+    }, [notifications, activeFilter]);
+
     const contextValue = useMemo(
         () => ({
             notifications,
+            filteredNotifications,
             unreadCount,
             isLoading,
             latestToast,
             isCenterOpen,
             bellAnchor,
+            activeFilter,
+            setActiveFilter,
             setBellAnchor,
             markRead,
+            removeNotification,
             markAllRead,
+            clearAll,
             dismissToast,
             refresh,
             openCenter,
@@ -323,16 +379,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
             toggleCenter,
             hasPageUpdate,
             markPageChecked,
+            playChime: playNotificationChime,
         }),
         [
             notifications,
+            filteredNotifications,
             unreadCount,
             isLoading,
             latestToast,
             isCenterOpen,
             bellAnchor,
+            activeFilter,
+            setActiveFilter,
+            setBellAnchor,
             markRead,
+            removeNotification,
             markAllRead,
+            clearAll,
             dismissToast,
             refresh,
             openCenter,

@@ -1,3 +1,6 @@
+/* Event Calendar no font (aa line file ma sauthi upar j rehvi joiye) */
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
+
 /* આખા પેજની ડિફોલ્ટ સ્ક્રોલબાર સંતાડવા માટે */
 html, body {
   overflow: hidden;
@@ -53,4 +56,9 @@ html, body {
 .gurukul-player [data-media-provider] {
     filter: brightness(var(--vb, 1));
     transition: filter 120ms linear;
+}
+
+/* 📅 Event Calendar card no shant, premium font */
+.font-event {
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
 }

@@ -18,6 +18,7 @@ export type NewChatModalProps = {
     open: boolean;
     dark: boolean;
     otherUsers: DirUser[];
+    onlineUsers: ReadonlySet<string>;
     newSearch: string;
     setNewSearch: (q: string) => void;
     onClose: () => void;
@@ -28,6 +29,7 @@ export function NewChatModal({
     open,
     dark,
     otherUsers,
+    onlineUsers,
     newSearch,
     setNewSearch,
     onClose,
@@ -251,7 +253,7 @@ export function NewChatModal({
                                         dark ? "hover:bg-slate-800/60" : "hover:bg-slate-50"
                                     }`}
                                 >
-                                    <PersonAvatar dark={dark} name={u.name} avatar={u.avatar} size={44} superBadge={u.isSuper} />
+                                    <PersonAvatar dark={dark} name={u.name} avatar={u.avatar} size={44} superBadge={u.isSuper} online={onlineUsers.has(u.suid)} />
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="truncate text-sm font-semibold">{u.name}</span>

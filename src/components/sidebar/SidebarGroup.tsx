@@ -28,7 +28,9 @@ function MiniMorphItem({ title, icon, items, setSidebarOpen }: SidebarGroupProps
         };
     }, [isOpen, closeSelf]);
 
-    const isGroupActive = items.some((item) => location.pathname === item.path);
+    const isGroupActive = items.some(
+        (item) => location.pathname === item.path || (Boolean(item.matchPrefix) && location.pathname.startsWith(`${item.path}/`))
+    );
 
     const triggerClass = `group flex w-full cursor-pointer items-center justify-center px-2 py-3.5 text-[15px] font-semibold transition-colors duration-200 ${isGroupActive
             ? theme
@@ -84,7 +86,9 @@ function MiniMorphItem({ title, icon, items, setSidebarOpen }: SidebarGroupProps
 
                 <div className="flex flex-col gap-1">
                     {items.map((sub) => {
-                        const isActive = location.pathname === sub.path;
+                        const isActive =
+                            location.pathname === sub.path ||
+                            (Boolean(sub.matchPrefix) && location.pathname.startsWith(`${sub.path}/`));
 
                         return (
                             <button

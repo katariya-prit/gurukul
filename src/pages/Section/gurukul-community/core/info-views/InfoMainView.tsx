@@ -2,6 +2,7 @@ import {
     IoChevronForward, IoColorPaletteOutline, IoDownloadOutline, IoImagesOutline, IoLinkOutline, IoLockClosedOutline,
     IoNotificationsOffOutline, IoNotificationsOutline, IoPeopleOutline, IoPersonAddOutline, IoRemoveCircleOutline,
     IoSettingsOutline, IoShieldCheckmarkOutline, IoStarOutline, IoTimeOutline, IoTimerOutline, IoTrashOutline,
+    IoCreateOutline, IoExitOutline,
 } from "react-icons/io5";
 import { GroupAvatar } from "../../ui/GroupAvatar";
 import { PersonAvatar } from "../../ui/PersonAvatar";
@@ -9,10 +10,12 @@ import { SettingRow } from "../../ui/SettingRow";
 import { ttlLabel } from "../../constants";
 import { muteLabel } from "../../utils/chatHelpers";
 import type { InfoCtx } from "./infoTypes";
+import { useRef } from "react";
 
 export function InfoMain({ c }: { c: InfoCtx }) {
-    const { dark, cv, surface, subText, isGroup, title, activeGroup, activePeer, peerGroups, members, me, shared, meta } = c;
+    const { dark, cv, surface, subText, isGroup, title, activeChatGroup, activePeer, peerGroups, members, me, shared, meta } = c;
     const rowHover = dark ? "hover:bg-slate-800" : "hover:bg-slate-50";
+    const photoInputRef = useRef<HTMLInputElement>(null);
 
     const actionRow = (key: string, icon: React.ReactNode, label: string, onClick: () => void, trailing?: React.ReactNode) => (
         <button
@@ -34,7 +37,7 @@ export function InfoMain({ c }: { c: InfoCtx }) {
             {/* Hero */}
             <div className={`flex flex-col items-center px-6 pt-8 pb-6 text-center ${surface}`}>
                 {isGroup ? (
-                    <GroupAvatar dark={dark} name={title} size={112} />
+                    <GroupAvatar dark={dark} name={title} size={112} avatar={activeChatGroup?.avatar_url} />
                 ) : (
                     <PersonAvatar dark={dark} name={title} avatar={activePeer?.avatar} size={112} superBadge={activePeer?.isSuper} />
                 )}
@@ -53,10 +56,10 @@ export function InfoMain({ c }: { c: InfoCtx }) {
             </div>
 
             {/* Description */}
-            {isGroup && activeGroup?.description && (
+            {isGroup && activeChatGroup?.description && (
                 <div className={`mt-2 px-6 py-4 ${surface}`}>
                     <p className={`text-[10px] font-bold uppercase tracking-[0.18em] ${subText}`}>Description</p>
-                    <p className={`mt-1.5 whitespace-pre-wrap text-sm leading-relaxed ${dark ? "text-slate-200" : "text-slate-700"}`}>{activeGroup.description}</p>
+                    <p className={`mt-1.5 whitespace-pre-wrap text-sm leading-relaxed ${dark ? "text-slate-200" : "text-slate-700"}`}>{activeChatGroup.description}</p>
                 </div>
             )}
 
@@ -125,7 +128,7 @@ export function InfoMain({ c }: { c: InfoCtx }) {
                     onClick={() => c.setInfoView("privacy")}
                     trailing={<IoChevronForward className={subText} />}
                 />
-                {isGroup && (
+                {isGroup && c.meAdmin && (
                     <SettingRow
                         dark={dark}
                         icon={<IoSettingsOutline />}
@@ -133,6 +136,24 @@ export function InfoMain({ c }: { c: InfoCtx }) {
                         onClick={() => c.setInfoView("permissions")}
                         trailing={<IoChevronForward className={subText} />}
                     />
+                )}
+                {isGroup && c.canEditSettings && (
+                    <>
+                        <SettingRow dark={dark} icon={<IoCreateOutline />} title="Edit group name" onClick={c.onEditGroupName} />
+                        <SettingRow dark={dark} icon={<IoCreateOutline />} title="Edit group description" onClick={c.onEditGroupDescription} />
+                        <input
+                            ref={photoInputRef}
+                            type="file"
+                            accept="image/*"
+                            hidden
+                            onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                if (file) c.onEditGroupPhoto(file);
+                                event.target.value = "";
+                            }}
+                        />
+                        <SettingRow dark={dark} icon={<IoCreateOutline />} title="Edit group photo" onClick={() => photoInputRef.current?.click()} />
+                    </>
                 )}
             </div>
 
@@ -168,29 +189,49 @@ export function InfoMain({ c }: { c: InfoCtx }) {
                         ? members.map((m) => {
                             const self = String(m.suid) === me.suid;
                             return (
-                                <button
-                                    key={m.suid}
-                                    disabled={self}
-                                    onClick={() => c.openDirectChat(String(m.suid))}
-                                    title={self ? "You" : `Message ${m.name}`}
-                                    className={`chat-sidebar-row flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-left transition-colors ${self ? "cursor-default" : rowHover}`}
-                                >
-                                    <PersonAvatar dark={dark} name={m.name} avatar={m.avatar} size={44} />
-                                    <span className="min-w-0 flex-1">
-                                        <span className={`block truncate text-sm font-semibold ${dark ? "text-slate-100" : "text-slate-800"}`}>
-                                            {m.name} {self && <span className="font-normal opacity-60">(You)</span>}
+                                <div key={m.suid} className="flex items-center gap-1">
+                                    <button
+                                        type="button"
+                                        disabled={self}
+                                        onClick={() => c.openDirectChat(String(m.suid))}
+                                        title={self ? "You" : `Message ${m.name}`}
+                                        className={`chat-sidebar-row flex min-w-0 flex-1 items-center gap-3.5 rounded-xl px-3 py-2.5 text-left transition-colors ${self ? "cursor-default" : rowHover}`}
+                                    >
+                                        <PersonAvatar dark={dark} name={m.name} avatar={m.avatar} size={44} />
+                                        <span className="min-w-0 flex-1">
+                                            <span className={`block truncate text-sm font-semibold ${dark ? "text-slate-100" : "text-slate-800"}`}>
+                                                {m.name} {self && <span className="font-normal opacity-60">(You)</span>}
+                                            </span>
+                                            {m.role_code && <span className={`block truncate text-xs ${subText}`}>{m.role_code}</span>}
                                         </span>
-                                        {m.role_code && <span className={`block truncate text-xs ${subText}`}>{m.role_code}</span>}
-                                    </span>
-                                    {c.isAdminMember(m) && (
-                                        <span
-                                            className="shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold"
-                                            style={{ borderColor: cv.accent, color: cv.chip.color, backgroundColor: `${cv.accent}18` }}
-                                        >
-                                            Group admin
-                                        </span>
+                                        {c.isAdminMember(m) && (
+                                            <span
+                                                className="shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold"
+                                                style={{ borderColor: cv.accent, color: cv.chip.color, backgroundColor: `${cv.accent}18` }}
+                                            >
+                                                Group admin
+                                            </span>
+                                        )}
+                                    </button>
+                                    {c.meAdmin && !self && (
+                                        <div className="flex shrink-0 gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => c.onToggleAdmin(String(m.suid))}
+                                                className={`h-11 rounded-lg px-2 text-[10px] font-semibold ${dark ? "text-slate-200 hover:bg-slate-800" : "text-slate-700 hover:bg-slate-100"}`}
+                                            >
+                                                {c.isAdminMember(m) ? "Dismiss" : "Make admin"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => c.onRemoveMember(String(m.suid))}
+                                                className="h-11 rounded-lg px-2 text-[10px] font-semibold text-red-600 hover:bg-red-500/10"
+                                            >
+                                                Remove
+                                            </button>
+                                        </div>
                                     )}
-                                </button>
+                                </div>
                             );
                         })
                         : peerGroups.length === 0 ? (
@@ -209,6 +250,18 @@ export function InfoMain({ c }: { c: InfoCtx }) {
                         )}
                 </div>
             </div>
+
+            {isGroup && (
+                <div className={`mt-2 mb-4 px-2 py-2 ${surface}`}>
+                    <SettingRow
+                        dark={dark}
+                        tone="danger"
+                        icon={<IoExitOutline />}
+                        title="Leave group"
+                        onClick={() => c.setDialog("leave")}
+                    />
+                </div>
+            )}
 
             {/* Contact actions: Export / Clear / Delete */}
             {!isGroup && (

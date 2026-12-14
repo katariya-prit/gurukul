@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useState, useEffect, type ReactNode } from "react";
 
-export type ActiveModule = "functionality-manager" | null;
+export type ActiveModule = "functionality-manager" | "settings" | null;
 
 interface SidebarViewContextType {
     activeDepartmentId: number | null;

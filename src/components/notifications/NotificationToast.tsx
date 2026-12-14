@@ -13,7 +13,7 @@ export default function NotificationToast() {
         dismissToast,
         isCenterOpen,
         latestToast,
-        markRead,
+        removeNotification,
     } = useNotifications();
     const navigate = useNavigate();
     const anchorRef = useRef<HTMLElement | null>(null);
@@ -50,22 +50,22 @@ export default function NotificationToast() {
 
     const handleActivate = useCallback(
         (notification: NotificationItem) => {
-            void markRead(notification.id).catch((error: unknown) => {
-                console.warn("Unable to mark notification as read", error);
-            });
+            void removeNotification(notification.id);
             dismissToast(notification.id);
 
-            if (!notification.link) {
+            const targetLink = notification.link || (notification.type.toLowerCase() === "chat" ? "/dashboard/community" : null);
+
+            if (!targetLink) {
                 return;
             }
 
-            if (/^https?:\/\//i.test(notification.link)) {
-                window.location.assign(notification.link);
+            if (/^https?:\/\//i.test(targetLink)) {
+                window.location.assign(targetLink);
             } else {
-                navigate(notification.link);
+                navigate(targetLink);
             }
         },
-        [dismissToast, markRead, navigate]
+        [dismissToast, removeNotification, navigate]
     );
 
     const handleBlur = (event: FocusEvent<HTMLDivElement>) => {

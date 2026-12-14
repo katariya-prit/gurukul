@@ -78,7 +78,7 @@ function MessageMenu({ x, y, dark, canReact, myEmoji, items, onReact, onClose }:
                                 type="button"
                                 onClick={() => onReact(e)}
                                 aria-label={`React ${e}`}
-                                className={`flex h-9 w-9 items-center justify-center rounded-full text-xl transition-transform hover:scale-125 ${sel(e)}`}
+                                className={`flex h-11 w-11 items-center justify-center rounded-full text-xl transition-transform hover:scale-125 md:h-9 md:w-9 ${sel(e)}`}
                             >
                                 {e}
                             </button>
@@ -87,7 +87,7 @@ function MessageMenu({ x, y, dark, canReact, myEmoji, items, onReact, onClose }:
                             type="button"
                             onClick={() => setMore(true)}
                             aria-label="More reactions"
-                            className={`flex h-9 w-9 items-center justify-center rounded-full text-lg ${dark ? "hover:bg-slate-700" : "hover:bg-slate-100"}`}
+                            className={`flex h-11 w-11 items-center justify-center rounded-full text-lg md:h-9 md:w-9 ${dark ? "hover:bg-slate-700" : "hover:bg-slate-100"}`}
                         >
                             <IoAdd />
                         </button>
@@ -103,7 +103,7 @@ function MessageMenu({ x, y, dark, canReact, myEmoji, items, onReact, onClose }:
                                     type="button"
                                     onClick={() => onReact(e)}
                                     aria-label={`React ${e}`}
-                                    className={`flex h-9 w-9 items-center justify-center rounded-lg text-xl transition-transform hover:scale-125 ${sel(e)}`}
+                                    className={`flex h-11 w-11 items-center justify-center rounded-lg text-xl transition-transform hover:scale-125 md:h-9 md:w-9 ${sel(e)}`}
                                 >
                                     {e}
                                 </button>
@@ -125,7 +125,7 @@ function MessageMenu({ x, y, dark, canReact, myEmoji, items, onReact, onClose }:
                                             it.onClick();
                                         }
                                     }}
-                                    className={`flex w-full items-center gap-4 px-4 py-2.5 text-left text-sm font-medium transition-colors ${
+                                    className={`flex min-h-11 w-full items-center gap-4 px-4 py-2.5 text-left text-sm font-medium transition-colors md:min-h-10 ${
                                         it.danger ? (dark ? "text-rose-400" : "text-red-600") : ""
                                     } ${dark ? "hover:bg-slate-800" : "hover:bg-slate-50"}`}
                                 >

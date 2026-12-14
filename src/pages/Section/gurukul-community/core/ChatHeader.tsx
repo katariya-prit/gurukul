@@ -12,11 +12,26 @@ type Props = {
     typingLabel?: string;
     avatar?: string | null;
     superBadge?: boolean;
+    peerOnline: boolean;
+    groupOnlineCount: number;
     onBack: () => void;
     onOpenInfo: () => void;
 };
 
-export function ChatHeader({ dark, cv, isGroup, title, subtitle, typingLabel = "", avatar, superBadge, onBack, onOpenInfo }: Props) {
+export function ChatHeader({
+    dark,
+    cv,
+    isGroup,
+    title,
+    subtitle,
+    typingLabel = "",
+    avatar,
+    superBadge,
+    peerOnline,
+    groupOnlineCount,
+    onBack,
+    onOpenInfo,
+}: Props) {
     return (
         <header
             className={`shrink-0 px-3 md:px-5 py-3 flex items-center gap-3 border-b ${dark ? "bg-[#0E1626] border-slate-700/80" : "bg-white border-slate-200"}`}
@@ -25,7 +40,7 @@ export function ChatHeader({ dark, cv, isGroup, title, subtitle, typingLabel = "
             <button
                 onClick={onBack}
                 aria-label="Back to chats"
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full md:hidden ${dark ? "text-slate-200 hover:bg-slate-800" : "text-slate-700 hover:bg-slate-100"}`}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full md:hidden ${dark ? "text-slate-200 hover:bg-slate-800" : "text-slate-700 hover:bg-slate-100"}`}
             >
                 <IoArrowBack className="text-xl" />
             </button>
@@ -40,9 +55,9 @@ export function ChatHeader({ dark, cv, isGroup, title, subtitle, typingLabel = "
             >
                 <span className="gk-hd-avatar inline-flex shrink-0">
                     {isGroup ? (
-                        <GroupAvatar dark={dark} name={title} size={44} />
+                        <GroupAvatar dark={dark} name={title} size={44} avatar={avatar} />
                     ) : (
-                        <PersonAvatar dark={dark} name={title} avatar={avatar} size={44} superBadge={superBadge} online />
+                        <PersonAvatar dark={dark} name={title} avatar={avatar} size={44} superBadge={superBadge} online={peerOnline} />
                     )}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -52,7 +67,7 @@ export function ChatHeader({ dark, cv, isGroup, title, subtitle, typingLabel = "
                         className={`block min-w-0 truncate text-[11px] ${typingLabel ? "font-semibold" : "font-medium"} ${typingLabel ? "" : dark ? "text-slate-400" : "text-slate-500"}`}
                         style={typingLabel ? { color: cv.accent } : undefined}
                     >
-                        {typingLabel || subtitle}
+                        {typingLabel || (isGroup ? `${groupOnlineCount} online` : peerOnline ? "online" : subtitle)}
                     </span>
                 </span>
             </button>

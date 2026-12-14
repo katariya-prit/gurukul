@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { LuPlus, LuSearch, LuX } from "react-icons/lu";
 import { toast } from "sonner";
 import Button from "../../../components/common/Button";
+import SearchableDropdown from "../../../components/common/SearchableDropdown";
 import EmptyState from "../components/EmptyState";
 import ErrorState from "../components/ErrorState";
 import FunctionalityCard from "../components/FunctionalityCard";
@@ -9,16 +10,37 @@ import FunctionalityFormModal from "../components/FunctionalityFormModal";
 import PageHeader from "../components/PageHeader";
 import SkeletonList from "../components/SkeletonList";
 import { useFunctionalities } from "../hooks/useFunctionalities";
+import { functionalityManagerService } from "../services/functionalityManagerService";
 import { useTheme } from "../../../components/theme/ThemeContext";
-import type { Functionality, FunctionalityInput } from "../types";
+import type { DepartmentOption, Functionality, FunctionalityInput, FunctionalityScope } from "../types";
 
-export default function FunctionalitiesPage() {
+interface FunctionalitiesPageProps {
+    scope?: FunctionalityScope;
+}
+
+export default function FunctionalitiesPage({ scope = "basic" }: FunctionalitiesPageProps) {
     const { theme } = useTheme();
     const { functionalities, loading, error, reload, save, setActive } = useFunctionalities();
+    const [departments, setDepartments] = useState<DepartmentOption[]>([]);
+    const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>("");
     const [inputValue, setInputValue] = useState("");
     const [debouncedQuery, setDebouncedQuery] = useState("");
     const [editing, setEditing] = useState<Functionality | null>(null);
     const [modalOpen, setModalOpen] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        void functionalityManagerService.getDepartments().then((list) => {
+            if (!cancelled) setDepartments(list);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
+        setSelectedDepartmentId("");
+    }, [scope]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -29,12 +51,16 @@ export default function FunctionalitiesPage() {
 
     const filtered = useMemo(
         () =>
-            functionalities.filter((entry) =>
-                `${entry.name} ${entry.key} ${entry.description ?? ""}`
+            functionalities.filter((entry) => {
+                if ((entry.scope ?? "basic") !== scope) return false;
+                if (scope === "extra" && selectedDepartmentId && String(entry.departmentId ?? "") !== selectedDepartmentId) {
+                    return false;
+                }
+                return `${entry.name} ${entry.key} ${entry.description ?? ""} ${entry.departmentName ?? ""}`
                     .toLowerCase()
-                    .includes(debouncedQuery.toLowerCase())
-            ),
-        [debouncedQuery, functionalities]
+                    .includes(debouncedQuery.toLowerCase());
+            }),
+        [debouncedQuery, functionalities, scope, selectedDepartmentId]
     );
 
     const saveFunctionality = async (input: FunctionalityInput) => {
@@ -47,11 +73,21 @@ export default function FunctionalitiesPage() {
         }
     };
 
+    const isExtra = scope === "extra";
+    const departmentFilterOptions = [
+        { value: "", label: "All Departments" },
+        ...departments.map((dept) => ({ value: String(dept.id), label: dept.name })),
+    ];
+
     return (
         <div className="w-full min-w-0">
             <PageHeader
-                title="Functionalities"
-                description="Create reusable modules and assign them to departments without losing existing data."
+                title={isExtra ? "Extra Functionalities" : "Basic Functionalities"}
+                description={
+                    isExtra
+                        ? "Personal department-specific works and functionalities tailored for an individual department."
+                        : "Common department works and functionalities that can be enabled across departments you create."
+                }
                 actions={
                     <Button
                         leftIcon={<LuPlus />}
@@ -61,12 +97,12 @@ export default function FunctionalitiesPage() {
                         }}
                         className="w-full sm:w-auto"
                     >
-                        Add Functionality
+                        {isExtra ? "Add Extra Functionality" : "Add Basic Functionality"}
                     </Button>
                 }
             />
 
-            <div className="mb-6 max-w-md">
+            <div className={`mb-6 grid gap-3 ${isExtra ? "grid-cols-1 sm:grid-cols-2 lg:max-w-2xl" : "max-w-md"}`}>
                 <div className="relative flex h-11 w-full items-center">
                     <LuSearch
                         className={`pointer-events-none absolute left-3.5 text-base ${
@@ -78,7 +114,7 @@ export default function FunctionalitiesPage() {
                         type="text"
                         value={inputValue}
                         onChange={(event) => setInputValue(event.target.value)}
-                        placeholder="Search functionalities..."
+                        placeholder={isExtra ? "Search extra functionalities..." : "Search basic functionalities..."}
                         aria-label="Search functionalities"
                         className={`h-11 w-full rounded-xl border pl-10 pr-9 text-base transition-all duration-200 outline-none sm:text-sm ${
                             theme
@@ -102,6 +138,16 @@ export default function FunctionalitiesPage() {
                         </button>
                     )}
                 </div>
+                {isExtra && (
+                    <SearchableDropdown
+                        placeholder="Filter by personal department"
+                        searchPlaceholder="Search departments..."
+                        options={departmentFilterOptions}
+                        selectedValue={selectedDepartmentId}
+                        onSelect={(val) => setSelectedDepartmentId(String(val))}
+                        triggerClassName="h-11"
+                    />
+                )}
             </div>
 
             {loading ? (
@@ -110,11 +156,13 @@ export default function FunctionalitiesPage() {
                 <ErrorState message={error} onRetry={() => void reload()} />
             ) : filtered.length === 0 ? (
                 <EmptyState
-                    title={debouncedQuery ? "No matches" : "No functionalities yet"}
+                    title={debouncedQuery || selectedDepartmentId ? "No matches" : isExtra ? "No extra functionalities yet" : "No basic functionalities yet"}
                     description={
-                        debouncedQuery
-                            ? "Try another search."
-                            : "Add a functionality to start configuring department-specific learning."
+                        debouncedQuery || selectedDepartmentId
+                            ? "Try another search or department filter."
+                            : isExtra
+                                ? "Add an extra functionality for a personal department."
+                                : "Add a basic functionality that can be enabled across departments."
                     }
                 />
             ) : (
@@ -137,6 +185,8 @@ export default function FunctionalitiesPage() {
             <FunctionalityFormModal
                 open={modalOpen}
                 functionality={editing}
+                defaultScope={scope}
+                departments={departments}
                 onClose={() => setModalOpen(false)}
                 onSave={saveFunctionality}
             />

@@ -5,14 +5,13 @@ import { toast } from "sonner";
 import { useTheme } from "../../../components/theme/ThemeContext";
 import { DEFAULT_CHAT_THEME_ID } from "../../../components/chat/chatThemes";
 import { groupService, type GroupData } from "../../../services/groupService";
-import { applyRemoteReactions, getVisibleMessagesPlus as getVisibleMessagesShared, setPeerRead } from "./utils/messageStore";
+import { applyRemoteReactions, getVisibleMessagesPlus as getVisibleMessagesShared, setPeerRead, updateMessage } from "./utils/messageStore";
 import { isReactionPending, useMessageActions } from "../gurukul-community/hooks/useMessageActions";
 import { useTyping, isTypingEvent, typingLabel } from "./hooks/Usetyping";
 import { useReadReceipts } from "./hooks/useReadReceipts";
 import {
     PAGE_SIZE,
     INVITE_PARAM,
-    MAX_STORED_CHARS,
     EMPTY_MESSAGES,
     DEFAULT_META,
     DEFAULT_SHARED,
@@ -28,22 +27,20 @@ import {
 import {
     jsonCache,
     writeJson,
-    removeKey,
     saveChatThemeValue,
     removeChatThemeValue,
     chatThemeStorageKey,
     resolveStoredChatTheme,
     saveMessage,
     syncRemotePeerMessages,
-    fileKey,
     metaKey,
-    sharedKey,
     getLastRead,
     markRead,
     getMeta,
     getShared,
     purgeExpired,
     dmKey,
+    loadMessages,
     loadFileData,
     generateUUID,
 } from "./utils/storage";
@@ -62,7 +59,6 @@ import {
 } from "./utils/formatters";
 import {
     isImageMime,
-    prepareAttachment,
     buildBuckets,
 } from "./utils/linksAndMedia";
 import {
@@ -72,6 +68,33 @@ import {
     lookupUserBySuid,
     fetchConversations,
     fetchPeerMessagesWithMeta,
+    fetchChatUsers,
+    fetchChatPresence,
+    pingChatPresence,
+    toMessage,
+    fetchChatUploadConfig,
+    getChatUploadKind,
+    requestChatUploadSignature,
+    uploadChatFile,
+    type ChatUploadConfig,
+    type UploadedChatAttachment,
+    fetchChatGroup,
+    patchChatGroup,
+    patchChatGroupSettings,
+    setChatGroupAdmin,
+    addChatGroupMembers,
+    removeChatGroupMember,
+    leaveChatGroup,
+    fetchChatInvite,
+    joinChatInvite,
+    fetchChatGroupRequests,
+    decideChatGroupRequest,
+    fetchDmChatSettings,
+    patchDmChatSettings,
+    type ChatGroupData,
+    type ChatGroupSettingsPatch,
+    type ChatPendingRequest,
+    type DmChatSettings,
 } from "./utils/api";
 import { transmitClient } from "../../../lib/transmitClient";
 import { ConversationList } from "./core/ConversationList";
@@ -92,19 +115,35 @@ import type {
     SharedSettings,
 } from "./types";
 
+const COMMUNITY_HISTORY_KEY = "gurukulCommunityScreen";
+
+const pushCommunityHistory = (screen: "chat" | "info") => {
+    const currentState = window.history.state;
+    window.history.pushState(
+        {
+            ...(typeof currentState === "object" && currentState !== null ? currentState : {}),
+            [COMMUNITY_HISTORY_KEY]: screen,
+        },
+        "",
+    );
+};
+
 export default function GurukulCommunity() {
     const { theme } = useTheme();
 
     const [groups, setGroups] = useState<GroupData[]>([]);
     const [apiUsers, setApiUsers] = useState<any[]>([]);
+    const [onlineUsers, setOnlineUsers] = useState<Set<string>>(() => new Set());
     const [customPeers, setCustomPeers] = useState<Map<string, DirUser>>(new Map());
-    const [serverConvs, setServerConvs] = useState<Map<string, { preview: string; lastTime: string | null; unread: number }>>(new Map());
+    const [serverConvs, setServerConvs] = useState<Map<string, { preview: string; lastTime: string | null; unread: number; conversationId?: string }>>(new Map());
     const [loading, setLoading] = useState(true);
 
     // Active conversation
     const [activeGroupId, setActiveGroupId] = useState<number | null>(null);
+    const [activeChatGroup, setActiveChatGroup] = useState<ChatGroupData | null>(null);
+    const [pendingRequests, setPendingRequests] = useState<ChatPendingRequest[]>([]);
+    const [dmSettings, setDmSettings] = useState<DmChatSettings | null>(null);
     const [activePeerId, setActivePeerId] = useState<string | null>(null);
-    const [remoteState, setRemoteState] = useState<{ key: string; list: ChatMessage[] } | null>(null);
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
     const [highlightId, setHighlightId] = useState<string | null>(null);
 
@@ -135,6 +174,7 @@ export default function GurukulCommunity() {
     const [version, setVersion] = useState(0);
     const [now, setNow] = useState(() => Date.now());
     const [sessionStart] = useState(() => Date.now());
+    const [uploadConfig, setUploadConfig] = useState<ChatUploadConfig | null>(null);
 
     // New message modal
     const [newOpen, setNewOpen] = useState(false);
@@ -147,11 +187,18 @@ export default function GurukulCommunity() {
     const prependRef = useRef<number | null>(null);
     const toastedRef = useRef<Map<string, number>>(new Map());
     const joinHandled = useRef(false);
+    const sendingClientsRef = useRef(new Set<string>());
+    const pendingUploadFilesRef = useRef(new Map<string, File>());
 
     const baseMe = useMemo(() => resolveBaseUser() ?? FALLBACK_USER, []);
     const [searchParams, setSearchParams] = useSearchParams();
 
     const bump = useCallback(() => setVersion((v) => v + 1), []);
+    const serverConvsRef = useRef(serverConvs);
+
+    useEffect(() => {
+        serverConvsRef.current = serverConvs;
+    }, [serverConvs]);
 
     /* ------------------------------ API & Data ------------------------------ */
     const fetchGroups = async () => {
@@ -211,6 +258,7 @@ export default function GurukulCommunity() {
                                 preview: item.last_message_preview || "No messages yet",
                                 lastTime: item.last_message_at || null,
                                 unread: Number(item.unread_count || 0),
+                                conversationId: String(item.id ?? item.conversation_id ?? ""),
                             });
                         }
                     });
@@ -223,11 +271,61 @@ export default function GurukulCommunity() {
         }
     }, [baseMe.suid, baseMe.role]);
 
+    const loadUsers = useCallback(async () => {
+        const users = await fetchChatUsers();
+        setApiUsers(users ?? await fetchAllUsers());
+    }, []);
+
     useEffect(() => {
         fetchGroups();
-        fetchAllUsers().then(setApiUsers);
+        void loadUsers();
+        void fetchChatUploadConfig().then((config) => {
+            if (config) setUploadConfig(config);
+        });
         syncConversations();
         // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loadUsers, syncConversations]);
+
+    useEffect(() => {
+        const onFocus = () => void loadUsers();
+        window.addEventListener("focus", onFocus);
+        return () => window.removeEventListener("focus", onFocus);
+    }, [loadUsers]);
+
+    useEffect(() => {
+        let interval: number | null = null;
+        let disposed = false;
+        const refreshPresence = async () => {
+            if (document.visibilityState !== "visible") return;
+            await pingChatPresence();
+            const users = await fetchChatPresence();
+            if (!disposed && users && document.visibilityState === "visible") {
+                const next = new Set(users);
+                setOnlineUsers((current) =>
+                    current.size === next.size && [...current].every((suid) => next.has(suid)) ? current : next
+                );
+            }
+        };
+        const start = () => {
+            if (interval !== null || document.visibilityState !== "visible") return;
+            refreshPresence();
+            interval = window.setInterval(refreshPresence, 30000);
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                start();
+            } else if (interval !== null) {
+                window.clearInterval(interval);
+                interval = null;
+            }
+        };
+        start();
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        return () => {
+            disposed = true;
+            if (interval !== null) window.clearInterval(interval);
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+        };
     }, []);
 
     /* ------------------------------ Directory & Users ------------------------------ */
@@ -274,6 +372,7 @@ export default function GurukulCommunity() {
     }, [rawDirectory, me]);
 
     const avatarBySuid = useMemo(() => new Map(directory.map((u) => [u.suid, u.avatar] as const)), [directory]);
+    const userBySuid = useMemo(() => new Map(directory.map((u) => [u.suid, u] as const)), [directory]);
 
     const otherUsers = useMemo(
         () => directory.filter((u) => u.suid !== me.suid).sort((a, b) => a.name.localeCompare(b.name)),
@@ -315,29 +414,103 @@ export default function GurukulCommunity() {
     useEffect(() => {
         convKeyRef.current = convKey;
     }, [convKey]);
-    const chatTitle = activeGroup ? activeGroup.group_name : activePeer?.name || "";
+    const activePeerIdRef = useRef(activePeerId);
+    useEffect(() => {
+        activePeerIdRef.current = activePeerId;
+    }, [activePeerId]);
+    const activeGroupIdRef = useRef(activeGroupId);
+    useEffect(() => {
+        activeGroupIdRef.current = activeGroupId;
+    }, [activeGroupId]);
+    const chatTitle = activeChatGroup ? activeChatGroup.name : activeGroup ? activeGroup.group_name : activePeer?.name || "";
 
-    const activeMembers = useMemo(() => (activeGroup ? membersOf(activeGroup) : []), [activeGroup, membersOf]);
-    const isMember = !!activeGroup && activeMembers.some((m) => String(m.suid) === me.suid);
+    const activeMembers = useMemo(
+        () => activeChatGroup?.members
+            ? activeChatGroup.members.map((member) => ({
+                suid: member.suid,
+                name: member.name,
+                avatar: member.avatar ?? undefined,
+                role_code: member.role_code,
+                is_admin: member.is_admin,
+            })).sort((a, b) => {
+                const aAdmin = a.is_admin || me.isSuper && a.suid === me.suid;
+                const bAdmin = b.is_admin || me.isSuper && b.suid === me.suid;
+                if (aAdmin !== bAdmin) return aAdmin ? -1 : 1;
+                const aSelf = a.suid === me.suid;
+                const bSelf = b.suid === me.suid;
+                if (aSelf !== bSelf) return aSelf ? -1 : 1;
+                return a.name.localeCompare(b.name);
+            })
+            : (activeGroup ? membersOf(activeGroup) : []),
+        [activeChatGroup, activeGroup, membersOf, me.isSuper, me.suid]
+    );
+    const isMember = !!activeChatGroup
+        ? activeChatGroup.my_role === "admin" || activeChatGroup.my_role === "member"
+        : !!activeGroup && activeMembers.some((m) => String(m.suid) === me.suid);
 
     const shared = useMemo<SharedSettings>(() => {
-        void version;
-        return convKey ? getShared(convKey) : DEFAULT_SHARED;
-    }, [convKey, version]);
+        const local = convKey ? getShared(convKey) : DEFAULT_SHARED;
+        if (!activeChatGroup && activePeer) {
+            return {
+                ...local,
+                ttl: dmSettings?.ttl_ms ?? 0,
+                advPrivacy: dmSettings?.advanced_privacy ?? false,
+                onlyAdminsSend: false,
+                admins: [],
+                added: [],
+                pending: [],
+                historyFrom: {},
+            };
+        }
+        if (!activeChatGroup) {
+            return {
+                ...local,
+                ttl: 0,
+                ttlSince: 0,
+                advPrivacy: false,
+                onlyAdminsSend: false,
+                membersEditSettings: false,
+                membersAdd: false,
+                membersInvite: false,
+                sendHistory: true,
+                approveNew: false,
+                admins: [],
+                added: [],
+                pending: [],
+                historyFrom: {},
+            };
+        }
+        return {
+            ...local,
+            ttl: activeChatGroup.ttl_ms ?? 0,
+            advPrivacy: activeChatGroup.advanced_privacy,
+            onlyAdminsSend: activeChatGroup.settings.send_messages === "admins",
+            membersEditSettings: activeChatGroup.settings.edit_settings === "everyone",
+            membersAdd: activeChatGroup.settings.add_members === "everyone",
+            membersInvite: activeChatGroup.settings.share_invite === "everyone",
+            sendHistory: activeChatGroup.settings.send_history === "everyone",
+            approveNew: activeChatGroup.settings.approve_new,
+            admins: activeChatGroup.admin_suids,
+            added: [],
+            pending: pendingRequests.map((request) => request.suid),
+            historyFrom: {},
+        };
+    }, [convKey, activeChatGroup, pendingRequests, activePeer, dmSettings]);
 
     const meta = useMemo<ConvMeta>(() => {
         void version;
         return convKey ? getMeta(me.suid, convKey) : DEFAULT_META;
     }, [convKey, me.suid, version]);
 
-    // Admin = Super Admin or a member promoted in "Edit group admins"
-    const meAdmin = me.isSuper || shared.admins.includes(me.suid);
-    const adminBlocked = !!activeGroup && shared.onlyAdminsSend && !meAdmin;
-    const canSend = activeGroup ? (isMember || me.isSuper) && !adminBlocked : !!activePeer;
+    const meAdmin = activeChatGroup?.my_role === "admin";
+    const adminBlocked = !!activeChatGroup && !activeChatGroup.can.send_messages;
+    const canSend = activeChatGroup
+        ? activeChatGroup.can.send_messages
+        : !!activeGroup ? (isMember || me.isSuper) : !!activePeer;
 
-    const canEditSettings = !activeGroup || meAdmin || shared.membersEditSettings;
-    const canAdd = !!activeGroup && (meAdmin || (shared.membersAdd && isMember));
-    const canInvite = !!activeGroup && (meAdmin || (shared.membersInvite && isMember));
+    const canEditSettings = !!activeGroup ? !!activeChatGroup?.can.edit_settings : true;
+    const canAdd = !!activeChatGroup?.can.add_members;
+    const canInvite = !!activeChatGroup?.can.share_invite;
 
     const typingRecipients = useMemo(
         () =>
@@ -351,13 +524,11 @@ export default function GurukulCommunity() {
     const typing = useTyping({ me, convKey, recipients: typingRecipients, directory, enabled: canSend });
     const { handleRealtime: handleTypingRealtime, clearFrom: clearTypingFrom, stop: stopTyping } = typing;
 
-    const remote = remoteState && remoteState.key === convKey ? remoteState.list : null;
-
     const messages = useMemo<ChatMessage[]>(() => {
         void version;
         if (!convKey) return EMPTY_MESSAGES;
-        return getVisibleMessagesShared(convKey, me.suid, now, remote ?? undefined);
-    }, [convKey, me.suid, version, now, remote]);
+        return getVisibleMessagesShared(convKey, me.suid, now);
+    }, [convKey, me.suid, version, now]);
 
     const onReadMarked = useCallback(() => {
         if (!convKey || !activePeerId) return;
@@ -374,9 +545,10 @@ export default function GurukulCommunity() {
     useReadReceipts({
         convKey,
         peerId: activePeerId,
+        groupId: activeGroupId,
         meSuid: me.suid,
         messages,
-        enabled: !!activePeerId && !activeGroup && !isStudent,
+        enabled: document.visibilityState === "visible" && (!!activePeerId || !!activeGroupId),
         onMarked: onReadMarked,
     });
 
@@ -445,27 +617,136 @@ export default function GurukulCommunity() {
                     return;
                 }
                 const { event, message } = payload;
-                if (event === "message.reaction") {
-                    if (payload.kind === "dm") {
-                        const peerSuid = String(payload.peer_suid || "").trim();
-                        const currentSuid = meRef.current.suid;
-                        if (!peerSuid || peerSuid === currentSuid) return;
-                        const key = dmKey(currentSuid, peerSuid);
-                        const messageId = payload.message_id == null ? undefined : String(payload.message_id);
-                        const clientId = payload.client_id ? String(payload.client_id) : undefined;
-                        if (
-                            String(payload.user_suid || "") === currentSuid &&
-                            isReactionPending(key, messageId, clientId)
-                        ) {
-                            return;
+                if (event === "group.updated") {
+                    const groupId = Number(payload.group_id);
+                    if (!Number.isFinite(groupId)) return;
+                    void fetchChatGroup(groupId).then((group) => {
+                        setGroups((current) => group
+                            ? current
+                            : current.filter((item) => item.group_id !== groupId));
+                        if (activeGroupIdRef.current === groupId) {
+                            if (!group) {
+                                setActiveGroupId(null);
+                                setActiveChatGroup(null);
+                                toast.error("You are no longer a member of this group");
+                            } else {
+                                setActiveChatGroup(group);
+                            }
                         }
-                        if (applyRemoteReactions(key, { id: messageId, clientId }, payload.reactions)) {
-                            setVersion((v) => v + 1);
+                        if (group) {
+                            setGroups((current) => current.map((item) =>
+                                item.group_id === groupId
+                                    ? {
+                                        ...item,
+                                        group_name: group.name,
+                                        description: group.description,
+                                        members: group.members.map((member) => ({
+                                            suid: Number(member.suid),
+                                            name: member.name,
+                                            avatar: member.avatar ?? undefined,
+                                            role_code: member.role_code,
+                                        })),
+                                    }
+                                    : item
+                            ));
                         }
+                        setVersion((v) => v + 1);
+                    });
+                    if (activeGroupIdRef.current === groupId) {
+                        void fetchChatGroupRequests(groupId).then((requests) => setPendingRequests(requests ?? []));
                     }
                     return;
                 }
-                if (event === "message.created" && message) {
+                if (event === "dm.settings.updated") {
+                    const peerSuid = String(payload.peer_suid ?? "");
+                    if (peerSuid && peerSuid === activePeerIdRef.current) {
+                        setDmSettings({
+                            ttl_ms: typeof payload.ttl_ms === "number" ? payload.ttl_ms : null,
+                            advanced_privacy: payload.advanced_privacy === true,
+                        });
+                        setVersion((v) => v + 1);
+                    }
+                    return;
+                }
+                if (event === "presence.changed") {
+                    const suid = String(payload.suid ?? "");
+                    if (suid) {
+                        setOnlineUsers((current) => {
+                            const next = new Set(current);
+                            if (payload.online === true) next.add(suid);
+                            else next.delete(suid);
+                            return next;
+                        });
+                    }
+                    return;
+                }
+                if (event === "message.reaction") {
+                    let key: string | null = null;
+                    if (payload.kind === "group") {
+                        const eventKey = String(payload.conv_key || "");
+                        const groupId = Number(payload.group_id);
+                        key = eventKey.startsWith("group_")
+                            ? eventKey
+                            : Number.isFinite(groupId)
+                                ? `group_${groupId}`
+                                : null;
+                    } else if (payload.kind === "dm") {
+                        const peerSuid = String(payload.peer_suid || "").trim();
+                        const currentSuid = meRef.current.suid;
+                        if (!peerSuid || peerSuid === currentSuid) return;
+                        key = dmKey(currentSuid, peerSuid);
+                    }
+                    if (!key) return;
+                    const currentSuid = meRef.current.suid;
+                    const messageId = payload.message_id == null ? undefined : String(payload.message_id);
+                    const clientId = payload.client_id ? String(payload.client_id) : undefined;
+                    if (
+                        String(payload.user_suid || "") === currentSuid &&
+                        isReactionPending(key, messageId, clientId)
+                    ) {
+                        return;
+                    }
+                    if (applyRemoteReactions(key, { id: messageId, clientId }, payload.reactions)) {
+                        setVersion((v) => v + 1);
+                    }
+                    return;
+                }
+                if (event === "group.message.created" && message) {
+                    const groupId = Number(payload.group_id);
+                    if (!Number.isFinite(groupId)) return;
+                    const currentMe = meRef.current;
+                    const fromUser = payload.from_user || {};
+                    const senderSuid = String(message.sender_suid ?? message.sender_id ?? fromUser.suid ?? "").trim();
+                    if (!senderSuid) return;
+                    const key = `group_${groupId}`;
+                    const groupMessage = toMessage(key, {
+                        ...message,
+                        sender_suid: senderSuid,
+                        sender_name: fromUser.name || message.sender_name || `User #${senderSuid}`,
+                        time: message.time || message.created_at || new Date().toISOString(),
+                        ...(senderSuid === currentMe.suid ? { deliveryStatus: "sent" } : {}),
+                    });
+                    if (!saveMessage(groupMessage, true)) {
+                        console.warn("[CHAT] Could not store realtime group message");
+                        return;
+                    }
+                    if (senderSuid !== currentMe.suid) {
+                        setCustomPeers((prev) => {
+                            if (prev.has(senderSuid)) return prev;
+                            const next = new Map(prev);
+                            next.set(senderSuid, {
+                                suid: senderSuid,
+                                name: fromUser.name || `User #${senderSuid}`,
+                                avatar: fromUser.avatar || null,
+                                role_code: "User",
+                                isSuper: false,
+                            });
+                            return next;
+                        });
+                        clearTypingFrom(key, senderSuid);
+                    }
+                    setVersion((v) => v + 1);
+                } else if (event === "message.created" && payload.kind !== "group" && message) {
                     const currentMe = meRef.current;
                     const senderSuid = String(message.sender_id);
                     const peerSuid = String(
@@ -503,23 +784,41 @@ export default function GurukulCommunity() {
                             preview: message.body || "New message",
                             lastTime: message.created_at || new Date().toISOString(),
                             unread: senderSuid === currentMe.suid || incomingForOpenVisibleChat ? 0 : 1,
+                            conversationId: String(payload.conversation_id || prev.get(peerSuid)?.conversationId || ""),
                         });
                         return next;
                     });
 
-                    const chatMsg: ChatMessage = {
-                        id: String(message.id),
-                        client_id: message.client_id,
-                        conv_key: k,
+                    const chatMsg = toMessage(k, {
+                        ...message,
                         sender_suid: senderSuid,
                         sender_name: senderName,
-                        text: message.body || "",
                         time: message.created_at || new Date().toISOString(),
-                    };
+                        text: message.body || "",
+                        ...(senderSuid === currentMe.suid ? { deliveryStatus: "sent" } : {}),
+                    });
                     saveMessage(chatMsg, true);
                     if (senderSuid !== currentMe.suid) clearTypingFrom(k, senderSuid);
                     setVersion((v) => v + 1);
                 } else if (event === "message.deleted") {
+                    const messageId = payload.message_id == null ? "" : String(payload.message_id);
+                    const conversationId = String(payload.conversation_id || "");
+                    const peerSuid = [...serverConvsRef.current.entries()]
+                        .find(([, details]) => details.conversationId === conversationId)?.[0];
+                    if (messageId && peerSuid) {
+                        const key = dmKey(meRef.current.suid, peerSuid);
+                        const changed = updateMessage(key, messageId, (current) => ({
+                            ...current,
+                            text: "",
+                            file: undefined,
+                            replyTo: undefined,
+                            forwarded: false,
+                            reactions: undefined,
+                            deleted: true,
+                        }));
+                        if (changed) {
+                        }
+                    }
                     setVersion((v) => v + 1);
                 } else if (event === "conversation.read") {
                     const currentMe = meRef.current;
@@ -549,8 +848,37 @@ export default function GurukulCommunity() {
             console.warn("Transmit chat stream notice:", err);
         });
 
+        let reconnecting = false;
+        const onDisconnected = () => {
+            reconnecting = true;
+        };
+        const onReconnecting = () => {
+            reconnecting = true;
+        };
+        const onConnected = () => {
+            if (!active || !reconnecting) return;
+            reconnecting = false;
+            const key = convKeyRef.current;
+            if (!key) return;
+            const peerId = activePeerIdRef.current;
+            const refresh = peerId && !key.startsWith("group_")
+                ? fetchPeerMessagesWithMeta(peerId).then((result) => result?.messages ?? null)
+                : fetchRemoteMessages(key);
+            void refresh.then((list) => {
+                if (!list || !active || convKeyRef.current !== key) return;
+                syncRemotePeerMessages(key, list);
+                setVersion((v) => v + 1);
+            });
+        };
+        transmitClient.on("disconnected", onDisconnected);
+        transmitClient.on("reconnecting", onReconnecting);
+        transmitClient.on("connected", onConnected);
+
         return () => {
             active = false;
+            transmitClient.off("disconnected", onDisconnected);
+            transmitClient.off("reconnecting", onReconnecting);
+            transmitClient.off("connected", onConnected);
             void sub.delete().catch(() => { });
         };
     }, [me.suid, handleTypingRealtime, clearTypingFrom]);
@@ -562,6 +890,20 @@ export default function GurukulCommunity() {
             if (result) {
                 const k = dmKey(me.suid, activePeerId);
                 syncRemotePeerMessages(k, result.messages);
+                const conversationId = result.meta?.conversation_id;
+                if (conversationId) {
+                    setServerConvs((prev) => {
+                        const next = new Map(prev);
+                        const current = next.get(activePeerId);
+                        next.set(activePeerId, {
+                            preview: current?.preview ?? "No messages yet",
+                            lastTime: current?.lastTime ?? null,
+                            unread: current?.unread ?? 0,
+                            conversationId,
+                        });
+                        return next;
+                    });
+                }
                 if (result.meta?.peer_last_read_message_id) {
                     setPeerRead(
                         k,
@@ -573,6 +915,76 @@ export default function GurukulCommunity() {
             }
         });
     }, [activePeerId, me.suid]);
+
+    useEffect(() => {
+        if (!activeGroupId) {
+            setActiveChatGroup(null);
+            setPendingRequests([]);
+            return;
+        }
+        let active = true;
+        setActiveChatGroup(null);
+        void fetchChatGroup(activeGroupId).then((group) => {
+            if (!active) return;
+            if (!group) {
+                setActiveChatGroup(null);
+                setPendingRequests([]);
+                setGroups((current) => current.filter((item) => item.group_id !== activeGroupId));
+                setActiveGroupId(null);
+                return;
+            }
+            setActiveChatGroup(group);
+        });
+        return () => {
+            active = false;
+        };
+    }, [activeGroupId]);
+
+    useEffect(() => {
+        if (!activeChatGroup || activeChatGroup.my_role !== "admin") {
+            setPendingRequests([]);
+            return;
+        }
+        let active = true;
+        void fetchChatGroupRequests(activeChatGroup.id).then((requests) => {
+            if (active) setPendingRequests(requests ?? []);
+        });
+        return () => {
+            active = false;
+        };
+    }, [activeChatGroup?.id, activeChatGroup?.my_role]);
+
+    useEffect(() => {
+        if (!activePeerId) {
+            setDmSettings(null);
+            return;
+        }
+        let active = true;
+        void fetchDmChatSettings(activePeerId).then((settings) => {
+            if (active) setDmSettings(settings);
+        });
+        return () => {
+            active = false;
+        };
+    }, [activePeerId]);
+
+    useEffect(() => {
+        if (!activeGroup || !convKey) return;
+        const key = convKey;
+        let active = true;
+        void fetchRemoteMessages(key).then((list) => {
+            if (!active || convKeyRef.current !== key) return;
+            if (!list) {
+                if (CHAT_API_BASE) toast.error("Could not load group messages");
+                return;
+            }
+            syncRemotePeerMessages(key, list);
+            setVersion((v) => v + 1);
+        });
+        return () => {
+            active = false;
+        };
+    }, [activeGroup?.group_id, convKey]);
 
     // Every conversation key (used for disappearing-message cleanup)
     const allKeys = useMemo(
@@ -662,8 +1074,132 @@ export default function GurukulCommunity() {
     const loadEarlier = () => {
         const el = messagesRef.current;
         if (el) prependRef.current = el.scrollHeight - el.scrollTop;
-        setVisibleCount((c) => c + PAGE_SIZE);
+        const oldest = messages.find((message) => /^\d+$/.test(message.id));
+        if (activeGroup && oldest) {
+            void fetchRemoteMessages(convKey ?? "", String(oldest.id), PAGE_SIZE).then((list) => {
+                if (!list) return;
+                syncRemotePeerMessages(convKey ?? "", list);
+                setVisibleCount((c) => c + PAGE_SIZE);
+                setVersion((v) => v + 1);
+            });
+        } else {
+            setVisibleCount((c) => c + PAGE_SIZE);
+        }
     };
+
+    const sendRemoteText = useCallback(async (
+        key: string,
+        text: string,
+        clientId: string,
+        peerId: string | null,
+        attachment?: UploadedChatAttachment
+    ): Promise<boolean> => {
+        const requestKey = `${key}:${clientId}`;
+        if (sendingClientsRef.current.has(requestKey)) return false;
+        const local = loadMessages(key).find((message) => message.client_id === clientId || message.id === clientId);
+        if (!local) return false;
+        sendingClientsRef.current.add(requestKey);
+        try {
+            if (!saveMessage({ ...local, deliveryStatus: "pending" }, true)) {
+                toast.error("Message could not be saved for sending");
+                return false;
+            }
+            setVersion((v) => v + 1);
+            let response: { conversation_id?: string | number } | null = null;
+            let remoteMessage: ChatMessage | null = null;
+            if (peerId) {
+                response = await sendDirectMessage(peerId, text, clientId, attachment);
+                if (response) remoteMessage = toMessage(key, response);
+            } else {
+                remoteMessage = await postRemoteMessage(key, text, clientId, attachment);
+            }
+            if (!remoteMessage) {
+                const current = loadMessages(key).find((message) => message.client_id === clientId || message.id === clientId);
+                if (current?.deliveryStatus === "sent") return true;
+                if (current) saveMessage({ ...current, deliveryStatus: "failed" }, true);
+                setVersion((v) => v + 1);
+                toast.error("Message was not sent. Retry from the message.");
+                return false;
+            }
+
+            saveMessage({
+                ...remoteMessage,
+                conv_key: key,
+                sender_suid: me.suid,
+                sender_name: me.name,
+                text: remoteMessage.text || text,
+                client_id: remoteMessage.client_id || clientId,
+                deliveryStatus: "sent",
+            }, true);
+
+            if (peerId) {
+                setServerConvs((prev) => {
+                    const next = new Map(prev);
+                    const current = next.get(peerId);
+                    const conversationId = response?.conversation_id;
+                    next.set(peerId, {
+                        preview: text,
+                        lastTime: remoteMessage.time,
+                        unread: 0,
+                        ...(conversationId != null
+                            ? { conversationId: String(conversationId) }
+                            : current?.conversationId
+                                ? { conversationId: current.conversationId }
+                                : {}),
+                    });
+                    return next;
+                });
+            } else {
+                const history = await fetchRemoteMessages(key);
+                if (history) {
+                    syncRemotePeerMessages(key, history);
+                }
+            }
+            setVersion((v) => v + 1);
+            return true;
+        } finally {
+            sendingClientsRef.current.delete(requestKey);
+        }
+    }, [me.name, me.suid]);
+
+    const retryMessage = useCallback(async (message: ChatMessage) => {
+        if (
+            !canSend ||
+            (isStudent && activePeerId !== null) ||
+            message.deliveryStatus !== "failed" ||
+            message.conv_key !== convKey
+        ) return;
+        const clientId = message.client_id || message.id;
+        const peerId = activePeerId && dmKey(me.suid, activePeerId) === message.conv_key ? activePeerId : null;
+        if (message.file) {
+            const file = pendingUploadFilesRef.current.get(message.id);
+            if (!file) {
+                toast.error("The original file is no longer available. Send it again.");
+                return;
+            }
+            let kind = uploadConfig ? getChatUploadKind(file.name, uploadConfig) : null;
+            if (!kind) {
+                if (file.type.startsWith("image/")) kind = "image";
+                else if (file.type.startsWith("video/")) kind = "video";
+                else if (file.type.startsWith("audio/")) kind = "audio";
+                else kind = "document";
+            }
+            const signature = await requestChatUploadSignature(kind, file, activeChatGroup?.id);
+            if (!signature) {
+                toast.error("File upload could not be authorized. Retry again.");
+                return;
+            }
+            try {
+                const attachment = await uploadChatFile(signature, file, () => undefined);
+                const sent = await sendRemoteText(message.conv_key, message.text, clientId, peerId, attachment);
+                if (sent) pendingUploadFilesRef.current.delete(message.id);
+            } catch {
+                toast.error("File upload failed. Retry again.");
+            }
+            return;
+        }
+        await sendRemoteText(message.conv_key, message.text, clientId, peerId);
+    }, [activePeerId, canSend, convKey, isStudent, me.suid, sendRemoteText, uploadConfig]);
 
     // Photo viewer: left / right arrow keys
     useEffect(() => {
@@ -690,8 +1226,11 @@ export default function GurukulCommunity() {
             const cMeta = getMeta(me.suid, key);
             const list = getVisibleMessagesShared(key, me.suid, now);
             const serverInfo = kind === "dm" ? serverConvs.get(id) : null;
-            if (kind === "dm" && !list.length && !cMeta.keep && !serverInfo) return null; // DMs appear after first message or if on server
-            const last = list.length ? list[list.length - 1] : null;
+            if (isStudent && kind === "dm" && !list.length && !cMeta.keep && !serverInfo) return null;
+            const last = list.reduce<ChatMessage | null>(
+                (latest, message) => !latest || Date.parse(message.time) > Date.parse(latest.time) ? message : latest,
+                null
+            );
             const lastRead = getLastRead(key);
             let unread =
                 key === convKey && key.startsWith("dm_")
@@ -735,7 +1274,7 @@ export default function GurukulCommunity() {
         });
 
         return items.sort((a, b) => b.lastTime - a.lastTime || a.title.localeCompare(b.title));
-    }, [groups, otherUsers, me.suid, serverConvs, version, now, convKey]);
+    }, [groups, otherUsers, me.suid, serverConvs, version, now, convKey, isStudent]);
 
     // Toast for new messages that arrive in other (not muted) conversations
     useEffect(() => {
@@ -770,10 +1309,15 @@ export default function GurukulCommunity() {
         return conversations.filter((c) => {
             if (filter === "unread" && c.unread === 0) return false;
             if (filter === "groups" && c.kind !== "group") return false;
-            if (q && !c.title.toLowerCase().includes(q)) return false;
+            if (
+                q &&
+                !c.title.toLowerCase().includes(q) &&
+                !c.id.toLowerCase().includes(q) &&
+                !(userBySuid.get(c.id)?.role_code || "").toLowerCase().includes(q)
+            ) return false;
             return true;
         });
-    }, [conversations, filter, q]);
+    }, [conversations, filter, q, userBySuid]);
 
     const listConversations = useMemo(
         () => visibleConversations.map((c) => (typing.labels[c.key] ? { ...c, preview: typing.labels[c.key] } : c)),
@@ -801,6 +1345,7 @@ export default function GurukulCommunity() {
     }, []);
 
     const openGroupChat = (groupId: number) => {
+        if (!convKey && window.matchMedia("(max-width: 767px)").matches) pushCommunityHistory("chat");
         setActiveGroupId(groupId);
         setActivePeerId(null);
         resetOverlays();
@@ -859,21 +1404,27 @@ export default function GurukulCommunity() {
     useEffect(() => {
         const peerIdParam = searchParams.get("peerId");
         if (peerIdParam && peerIdParam !== me.suid) {
-            if (!isStudent) {
-                openDirectChat(peerIdParam);
-            }
             setSearchParams((prev) => {
                 const next = new URLSearchParams(prev);
                 next.delete("peerId");
                 return next;
             }, { replace: true });
+            if (!isStudent) openDirectChat(peerIdParam);
         }
     }, [searchParams, me.suid, isStudent, setSearchParams]);
 
-    const closeChat = () => {
+    const clearActiveChat = useCallback(() => {
         resetOverlays();
         setActiveGroupId(null);
         setActivePeerId(null);
+    }, [resetOverlays]);
+
+    const closeChat = () => {
+        if (convKey && window.matchMedia("(max-width: 767px)").matches) {
+            window.history.back();
+            return;
+        }
+        clearActiveChat();
     };
 
     const infoBack = (v: InfoView): InfoView => (v === "admins" ? "permissions" : "main");
@@ -894,6 +1445,38 @@ export default function GurukulCommunity() {
         return () => document.removeEventListener("keydown", onKey);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [lightbox, dialog, themePickerOpen, newOpen, infoOpen, infoView, convKey]);
+
+    useEffect(() => {
+        const onPopState = () => {
+            if (!window.matchMedia("(max-width: 767px)").matches) return;
+            if (lightbox) {
+                setLightbox(null);
+                return;
+            }
+            if (dialog) {
+                setDialog(null);
+                return;
+            }
+            if (themePickerOpen) {
+                setThemePickerOpen(false);
+                return;
+            }
+            if (newOpen) {
+                setNewOpen(false);
+                return;
+            }
+            if (infoOpen) {
+                if (infoView !== "main") setInfoView(infoBack(infoView));
+                else setInfoOpen(false);
+                return;
+            }
+            if (convKey) {
+                clearActiveChat();
+            }
+        };
+        window.addEventListener("popstate", onPopState);
+        return () => window.removeEventListener("popstate", onPopState);
+    }, [clearActiveChat, convKey, dialog, infoOpen, infoView, lightbox, newOpen, themePickerOpen]);
 
     const sendMessage = useCallback(
         async (text: string, files: File[] = []): Promise<boolean> => {
@@ -918,47 +1501,14 @@ export default function GurukulCommunity() {
                     sender_name: me.name,
                     text,
                     time: new Date().toISOString(),
+                    deliveryStatus: "pending",
                     ...(replyRef ? { replyTo: replyRef } : {}),
                 });
                 if (!ok) return false;
                 markRead(key);
                 msg.setReplyTarget(null);
 
-                if (CHAT_API_BASE) {
-                    if (activePeerId) {
-                        const sent = await sendDirectMessage(activePeerId, text, clientId);
-                        if (!sent) {
-                            console.warn("[CHAT] Message saved locally, but server sync failed");
-                        } else {
-                            saveMessage({
-                                id: String(sent.id),
-                                client_id: sent.client_id || clientId,
-                                conv_key: key,
-                                sender_suid: me.suid,
-                                sender_name: me.name,
-                                text: sent.body || text,
-                                time: sent.created_at || new Date().toISOString(),
-                            }, true);
-                            setServerConvs((prev) => {
-                                const next = new Map(prev);
-                                next.set(activePeerId, {
-                                    preview: text,
-                                    lastTime: sent.created_at || new Date().toISOString(),
-                                    unread: 0,
-                                });
-                                return next;
-                            });
-                            setVersion((v) => v + 1);
-                        }
-                    } else {
-                        const posted = await postRemoteMessage(key, text);
-                        if (!posted) toast.error("Message did not reach the server");
-                        else {
-                            const list = await fetchRemoteMessages(key);
-                            if (list) setRemoteState({ key, list });
-                        }
-                    }
-                }
+                await sendRemoteText(key, text, clientId, activePeerId);
                 return true;
             }
 
@@ -967,33 +1517,56 @@ export default function GurukulCommunity() {
             let sent = 0;
             for (const f of files) {
                 try {
-                    const prepared = await prepareAttachment(f);
-                    if (prepared.data.length > MAX_STORED_CHARS) {
-                        toast.error(`"${f.name}" is too large to send`);
+                    let kind = uploadConfig ? getChatUploadKind(f.name, uploadConfig) : null;
+                    if (!kind) {
+                        if (f.type.startsWith("image/")) kind = "image";
+                        else if (f.type.startsWith("video/")) kind = "video";
+                        else if (f.type.startsWith("audio/")) kind = "audio";
+                        else kind = "document";
+                    }
+                    const limit = uploadConfig?.limits[kind] ??
+                        (kind === "image" ? 20 * 1024 * 1024 :
+                            kind === "video" ? 100 * 1024 * 1024 :
+                                kind === "audio" ? 10 * 1024 * 1024 : 40 * 1024 * 1024);
+                    if (f.size > limit) {
+                        toast.error(`"${f.name}" is too large`);
                         continue;
                     }
                     const id = generateUUID();
-                    if (!writeJson(fileKey(id), prepared.data, true)) {
-                        toast.error(`"${f.name}" could not be saved. Browser storage is full.`);
+                    pendingUploadFilesRef.current.set(id, f);
+                    const signature = await requestChatUploadSignature(kind, f, activeChatGroup?.id);
+                    if (!signature) {
+                        toast.error(`"${f.name}" could not be authorized for upload`);
                         continue;
                     }
+                    const attachment = await uploadChatFile(signature, f, () => undefined);
                     const ok = saveMessage(
                         {
                             id,
+                            client_id: id,
                             conv_key: key,
                             sender_suid: me.suid,
                             sender_name: me.name,
                             text: caption,
                             time: new Date().toISOString(),
-                            file: { name: prepared.name, size: f.size, mime: prepared.mime },
+                            deliveryStatus: "pending",
+                            file: {
+                                name: f.name,
+                                size: f.size,
+                                mime: f.type || "application/octet-stream",
+                                kind,
+                            },
                         },
                         true
                     );
                     if (!ok) {
-                        removeKey(fileKey(id));
-                        toast.error(`"${f.name}" could not be saved. Browser storage is full.`);
+                        toast.error(`"${f.name}" could not be saved`);
                         continue;
                     }
+                    setVersion((v) => v + 1);
+                    const sentMessage = await sendRemoteText(key, caption, id, activePeerId, attachment);
+                    if (!sentMessage) continue;
+                    pendingUploadFilesRef.current.delete(id);
                     caption = "";
                     sent++;
                     markRead(key);
@@ -1004,18 +1577,12 @@ export default function GurukulCommunity() {
             }
             return sent > 0;
         },
-        [convKey, canSend, me.suid, me.name, activePeerId]
+        [convKey, canSend, me.suid, me.name, activePeerId, isStudent, msg, stopTyping, sendRemoteText]
     );
 
     const updateMeta = (patch: Partial<ConvMeta>) => {
         if (!convKey) return;
         writeJson(metaKey(me.suid, convKey), { ...getMeta(me.suid, convKey), ...patch });
-        bump();
-    };
-
-    const updateShared = (patch: Partial<SharedSettings>) => {
-        if (!convKey) return;
-        writeJson(sharedKey(convKey), { ...getShared(convKey), ...patch });
         bump();
     };
 
@@ -1035,8 +1602,19 @@ export default function GurukulCommunity() {
 
     const downloadAttachment = useCallback((m: ChatMessage) => {
         if (!m.file) return;
-        if (getShared(m.conv_key).advPrivacy) {
+        if (shared.advPrivacy) {
             toast.error("Downloading is blocked while Advanced chat privacy is on");
+            return;
+        }
+        if (m.file.url) {
+            const a = document.createElement("a");
+            a.href = m.file.url;
+            a.download = safeFileName(m.file.name);
+            a.target = "_blank";
+            a.rel = "noopener";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
             return;
         }
         const data = loadFileData(m.id);
@@ -1050,7 +1628,7 @@ export default function GurukulCommunity() {
         document.body.appendChild(a);
         a.click();
         a.remove();
-    }, []);
+    }, [shared.advPrivacy]);
 
     const openMediaFromChat = useCallback(
         (id: string, customList?: MediaItem[]) => {
@@ -1080,7 +1658,17 @@ export default function GurukulCommunity() {
             setDialog(null);
             return;
         }
-        updateShared({ ttl: ms, ttlSince: Date.now() });
+        void (async () => {
+            if (activeChatGroup) {
+                const group = await patchChatGroup(activeChatGroup.id, { ttl_ms: ms || null });
+                if (group) setActiveChatGroup(group);
+                else toast.error("Could not update disappearing messages");
+            } else if (activePeer) {
+                const settings = await patchDmChatSettings(activePeer.suid, { ttl_ms: ms || null });
+                if (settings) setDmSettings(settings);
+                else toast.error("Could not update disappearing messages");
+            }
+        })();
         setDialog(null);
         toast.success(ms ? `Disappearing messages: ${ttlLabel(ms)}` : "Disappearing messages turned off");
     };
@@ -1091,7 +1679,17 @@ export default function GurukulCommunity() {
             return;
         }
         const next = !shared.advPrivacy;
-        updateShared({ advPrivacy: next });
+        void (async () => {
+            if (activeChatGroup) {
+                const group = await patchChatGroup(activeChatGroup.id, { advanced_privacy: next });
+                if (group) setActiveChatGroup(group);
+                else toast.error("Could not update Advanced chat privacy");
+            } else if (activePeer) {
+                const settings = await patchDmChatSettings(activePeer.suid, { advanced_privacy: next });
+                if (settings) setDmSettings(settings);
+                else toast.error("Could not update Advanced chat privacy");
+            }
+        })();
         toast.success(next ? "Advanced chat privacy turned on" : "Advanced chat privacy turned off");
     };
 
@@ -1118,68 +1716,189 @@ export default function GurukulCommunity() {
 
     const deleteChat = () => {
         updateMeta({ clearedAt: Date.now(), starred: [], keep: false });
-        closeChat();
+        clearActiveChat();
         toast.success("Chat deleted");
     };
 
     const setPermission = (patch: Partial<SharedSettings>) => {
-        if (!meAdmin) {
+        if (!meAdmin || !activeChatGroup) {
             toast.error("Only admins can change group permissions");
             return;
         }
-        updateShared(patch);
+        const settingsPatch: ChatGroupSettingsPatch = {};
+        if (patch.onlyAdminsSend !== undefined) settingsPatch.send_messages = patch.onlyAdminsSend ? "admins" : "everyone";
+        if (patch.membersEditSettings !== undefined) settingsPatch.edit_settings = patch.membersEditSettings ? "everyone" : "admins";
+        if (patch.membersAdd !== undefined) settingsPatch.add_members = patch.membersAdd ? "everyone" : "admins";
+        if (patch.membersInvite !== undefined) settingsPatch.share_invite = patch.membersInvite ? "everyone" : "admins";
+        if (patch.sendHistory !== undefined) settingsPatch.send_history = patch.sendHistory ? "everyone" : "admins";
+        if (patch.approveNew !== undefined) settingsPatch.approve_new = patch.approveNew;
+        const previous = activeChatGroup;
+        void patchChatGroupSettings(activeChatGroup.id, settingsPatch).then((group) => {
+            if (group) {
+                setActiveChatGroup(group);
+            } else {
+                setActiveChatGroup(previous);
+                toast.error("Could not update group permissions");
+                void fetchChatGroup(previous.id).then((fresh) => {
+                    if (fresh) setActiveChatGroup(fresh);
+                });
+            }
+        });
     };
 
     const toggleAdmin = (suid: string) => {
-        if (!meAdmin) {
+        if (!meAdmin || !activeChatGroup) {
             toast.error("Only admins can edit group admins");
             return;
         }
-        const has = shared.admins.includes(suid);
-        updateShared({ admins: has ? shared.admins.filter((x) => x !== suid) : [...shared.admins, suid] });
+        const member = activeChatGroup.members.find((item) => item.suid === suid);
+        if (!member) return;
+        void setChatGroupAdmin(activeChatGroup.id, suid, !member.is_admin).then((group) => {
+            if (group) setActiveChatGroup(group);
+            else {
+                toast.error("Could not update group admin");
+                void fetchChatGroup(activeChatGroup.id).then((fresh) => {
+                    if (fresh) setActiveChatGroup(fresh);
+                });
+            }
+        });
     };
 
     const addMembersToGroup = (ids: string[], fromPending = false) => {
-        if (!convKey || !activeGroup || !ids.length) return;
+        if (!convKey || !activeChatGroup || !ids.length) return;
         if (!fromPending && !canAdd) {
             toast.error("You don't have permission to add members");
             return;
         }
-        const cur = getShared(convKey);
-        const stamp = cur.sendHistory ? 0 : Date.now();
-        const historyFrom = { ...cur.historyFrom };
-        ids.forEach((id) => {
-            historyFrom[id] = stamp;
+        void addChatGroupMembers(activeChatGroup.id, ids).then((group) => {
+            if (group) {
+                setActiveChatGroup(group);
+                toast.success(`${ids.length} member${ids.length === 1 ? "" : "s"} added`);
+            } else {
+                toast.error("Could not add group members");
+                void fetchChatGroup(activeChatGroup.id).then((fresh) => {
+                    if (fresh) setActiveChatGroup(fresh);
+                });
+            }
         });
-        writeJson(sharedKey(convKey), {
-            ...cur,
-            added: Array.from(new Set([...cur.added, ...ids])),
-            pending: cur.pending.filter((p) => !ids.includes(p)),
-            historyFrom,
+    };
+
+    const acceptRequest = (suid: string) => {
+        if (!activeChatGroup) return;
+        void decideChatGroupRequest(activeChatGroup.id, suid, true).then((group) => {
+            if (group) {
+                setActiveChatGroup(group);
+                setPendingRequests((current) => current.filter((request) => request.suid !== suid));
+                toast.success("Request approved");
+            } else toast.error("Could not approve request");
         });
-        bump();
     };
 
     const rejectRequest = (suid: string) => {
-        if (!convKey) return;
-        const cur = getShared(convKey);
-        writeJson(sharedKey(convKey), { ...cur, pending: cur.pending.filter((p) => p !== suid) });
-        bump();
-        toast.success("Request rejected");
+        if (!activeChatGroup) return;
+        void decideChatGroupRequest(activeChatGroup.id, suid, false).then((group) => {
+            if (group) {
+                setActiveChatGroup(group);
+                setPendingRequests((current) => current.filter((request) => request.suid !== suid));
+                toast.success("Request rejected");
+            } else toast.error("Could not reject request");
+        });
     };
 
     const confirmAddMembers = () => {
         if (!addSel.length) return;
         addMembersToGroup(addSel);
-        toast.success(`${addSel.length} member${addSel.length === 1 ? "" : "s"} added`);
         setAddSel([]);
         setAddQuery("");
         setInfoView("main");
     };
 
+    const editGroupName = () => {
+        if (!activeChatGroup || !canEditSettings) {
+            toast.error("Only admins or permitted members can edit group settings");
+            return;
+        }
+        const name = window.prompt("Group name", activeChatGroup.name)?.trim();
+        if (!name || name === activeChatGroup.name) return;
+        void patchChatGroup(activeChatGroup.id, { name }).then((group) => {
+            if (group) setActiveChatGroup(group);
+            else toast.error("Could not update the group name");
+        });
+    };
+
+    const editGroupPhoto = async (file: File) => {
+        if (!activeChatGroup || !canEditSettings) {
+            toast.error("Only admins or permitted members can edit group settings");
+            return;
+        }
+        if (!file.type.startsWith("image/")) {
+            toast.error("Choose an image file");
+            return;
+        }
+        const signature = await requestChatUploadSignature("image", file, activeChatGroup.id);
+        if (!signature) {
+            toast.error("Could not authorize the photo upload");
+            return;
+        }
+        try {
+            const attachment = await uploadChatFile(signature, file, () => undefined);
+            const group = await patchChatGroup(activeChatGroup.id, { avatar: attachment });
+            if (group) setActiveChatGroup(group);
+            else toast.error("Could not update the group photo");
+        } catch {
+            toast.error("Could not upload the group photo");
+        }
+    };
+
+    const editGroupDescription = () => {
+        if (!activeChatGroup || !canEditSettings) {
+            toast.error("Only admins or permitted members can edit group settings");
+            return;
+        }
+        const description = window.prompt("Group description", activeChatGroup.description ?? "")?.trim();
+        if (description === undefined || description === (activeChatGroup.description ?? "")) return;
+        void patchChatGroup(activeChatGroup.id, { description: description || null }).then((group) => {
+            if (group) setActiveChatGroup(group);
+            else toast.error("Could not update the group description");
+        });
+    };
+
+    const removeMember = (suid: string) => {
+        if (!activeChatGroup || !meAdmin) return;
+        if (!window.confirm("Remove this member from the group?")) return;
+        void removeChatGroupMember(activeChatGroup.id, suid).then((group) => {
+            if (group) {
+                setActiveChatGroup(group);
+                toast.success("Member removed");
+            } else {
+                toast.error("Could not remove member");
+                void fetchChatGroup(activeChatGroup.id).then((fresh) => {
+                    if (fresh) setActiveChatGroup(fresh);
+                });
+            }
+        });
+    };
+
+    const leaveGroup = () => {
+        if (!activeChatGroup) return;
+        void leaveChatGroup(activeChatGroup.id).then((group) => {
+            if (group) {
+                setActiveGroupId(null);
+                setActiveChatGroup(null);
+                setGroups((current) => current.filter((item) => item.group_id !== activeChatGroup.id));
+                toast.success("You left the group");
+            } else toast.error("Could not leave the group");
+        });
+    };
+
     const copyInviteLink = async () => {
-        if (!convKey || !canInvite) return;
-        const url = `${window.location.origin}${window.location.pathname}?${INVITE_PARAM}=${encodeURIComponent(convKey)}`;
+        if (!activeChatGroup || !canInvite) return;
+        const token = await fetchChatInvite(activeChatGroup.id);
+        if (!token) {
+            toast.error("Could not create an invite link");
+            return;
+        }
+        const url = `${window.location.origin}${window.location.pathname}?${INVITE_PARAM}=${encodeURIComponent(token)}`;
         try {
             await navigator.clipboard.writeText(url);
             toast.success("Invite link copied");
@@ -1188,19 +1907,17 @@ export default function GurukulCommunity() {
         }
     };
 
-    // Someone opened an invite link: ?gkjoin=group_<id>
+    // Someone opened an invite link: ?gkjoin=<token>
     useEffect(() => {
         if (loading || joinHandled.current) return;
         joinHandled.current = true;
-        let key: string | null = null;
+        let token: string | null = null;
         try {
-            key = new URLSearchParams(window.location.search).get(INVITE_PARAM);
+            token = new URLSearchParams(window.location.search).get(INVITE_PARAM);
         } catch {
-            key = null;
+            token = null;
         }
-        if (!key) return;
-
-        const gid = Number(String(key).replace(/^group_/, ""));
+        if (!token) return;
         const clean = () => {
             try {
                 const u = new URL(window.location.href);
@@ -1212,49 +1929,19 @@ export default function GurukulCommunity() {
         };
 
         (async () => {
-            let g: GroupData | null = groups.find((x) => x.group_id === gid) || null;
-            if (!g) {
-                try {
-                    const all = await groupService.getAllGroups();
-                    if (all.success && Array.isArray(all.data)) g = all.data.find((x) => x.group_id === gid) || null;
-                } catch {
-                    /* ignore */
-                }
-                if (g) {
-                    const found = g;
-                    setGroups((prev) =>
-                        prev.some((x) => x.group_id === found.group_id) ? prev : [...prev, found].sort((a, b) => a.group_id - b.group_id)
-                    );
-                }
-            }
+            const result = await joinChatInvite(token);
             clean();
-            if (!g) {
+            if (!result) {
                 toast.error("This invite link is not valid");
                 return;
             }
-
-            const gkey = `group_${g.group_id}`;
-            const sh = getShared(gkey);
-            const already = membersOf(g).some((m) => String(m.suid) === me.suid);
-            if (already) {
-                openGroupChat(g.group_id);
-                return;
-            }
-            const admin = me.isSuper || sh.admins.includes(me.suid);
-            if (sh.approveNew && !admin) {
-                if (!sh.pending.includes(me.suid)) writeJson(sharedKey(gkey), { ...sh, pending: [...sh.pending, me.suid] });
-                bump();
+            if (result.status === "pending") {
                 toast.success("Request sent. An admin needs to approve it.");
                 return;
             }
-            writeJson(sharedKey(gkey), {
-                ...sh,
-                added: [...sh.added, me.suid],
-                historyFrom: { ...sh.historyFrom, [me.suid]: sh.sendHistory ? 0 : Date.now() },
-            });
-            bump();
-            toast.success(`You joined ${g.group_name}`);
-            openGroupChat(g.group_id);
+            toast.success("You joined the group");
+            fetchGroups();
+            openGroupChat(result.group_id);
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [loading]);
@@ -1303,7 +1990,7 @@ export default function GurukulCommunity() {
 
     return (
         <div
-            className={`flex h-[calc(100vh-9rem)] min-h-130 w-full overflow-hidden rounded-3xl border transition-colors duration-500
+            className={`flex h-full min-h-0 w-full overflow-hidden rounded-3xl border transition-colors duration-500 md:h-[calc(100vh-9rem)] md:min-h-130
             ${theme
                     ? "border-slate-700/80 bg-[#0B1120] text-slate-200 shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
                     : "border-slate-200 bg-white text-slate-900 shadow-[0_20px_60px_rgba(15,23,42,0.1)]"
@@ -1312,8 +1999,10 @@ export default function GurukulCommunity() {
             <ChatArea
                 dark={theme}
                 isStudent={isStudent}
+                onlineUsers={onlineUsers}
                 convKey={convKey}
                 activeGroup={activeGroup}
+                activeChatGroup={activeChatGroup}
                 activePeer={activePeer}
                 chatTitle={chatTitle}
                 groupsOfUser={groupsOfUser}
@@ -1377,18 +2066,25 @@ export default function GurukulCommunity() {
                 onStar={toggleStar}
                 onOpenMedia={openMediaFromChat}
                 onDownload={downloadAttachment}
+                onRetryMessage={retryMessage}
                 onSend={sendMessage}
+                uploadConfig={uploadConfig}
                 onPersistChatTheme={persistChatTheme}
                 onApplyMute={applyMute}
                 onApplyTtl={applyTtl}
                 onTogglePrivacy={togglePrivacy}
+                onLeaveGroup={leaveGroup}
+                onEditGroupName={editGroupName}
+                onEditGroupDescription={editGroupDescription}
+                onRemoveMember={removeMember}
+                onEditGroupPhoto={editGroupPhoto}
                 onExportChat={exportChat}
                 onClearChat={clearChat}
                 onDeleteChat={deleteChat}
                 onSetPermission={setPermission}
                 onToggleAdmin={toggleAdmin}
                 onConfirmAddMembers={confirmAddMembers}
-                onAcceptRequest={(suid) => addMembersToGroup([suid], true)}
+                onAcceptRequest={acceptRequest}
                 onRejectRequest={rejectRequest}
                 copyInviteLink={copyInviteLink}
                 openDirectChat={openDirectChat}
@@ -1403,6 +2099,7 @@ export default function GurukulCommunity() {
                 convKey={convKey}
                 me={me}
                 isStudent={isStudent}
+                onlineUsers={onlineUsers}
                 directory={directory}
                 groups={groups}
                 visibleConversations={listConversations}
@@ -1426,6 +2123,7 @@ export default function GurukulCommunity() {
                     open={newOpen}
                     dark={theme}
                     otherUsers={otherUsers}
+                    onlineUsers={onlineUsers}
                     newSearch={newSearch}
                     setNewSearch={setNewSearch}
                     onClose={() => setNewOpen(false)}

@@ -18,14 +18,14 @@ export function MediaLightbox({ lightbox, mediaScope, meSuid, onClose, onGo, onD
     const item = lightbox.items[lightbox.index];
     if (!item) return null;
 
-    const data = loadFileData(item.msg.id);
+    const data = item.msg.file?.url || loadFileData(item.msg.id);
     const priv = getShared(item.convKey).advPrivacy;
     const navBtn = "absolute top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-2xl text-white hover:bg-white/25 disabled:opacity-30";
 
     return (
         <div className="absolute inset-0 z-50 flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label="Photo viewer">
             <div className="flex shrink-0 items-center gap-3 px-3 py-3 md:px-5">
-                <button onClick={onClose} aria-label="Close" className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/15">
+                <button onClick={onClose} aria-label="Close" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/15 md:h-10 md:w-10">
                     <IoClose className="text-2xl" />
                 </button>
                 <div className="min-w-0 flex-1">
@@ -43,7 +43,7 @@ export function MediaLightbox({ lightbox, mediaScope, meSuid, onClose, onGo, onD
                         <IoLockClosedOutline />
                     </span>
                 ) : (
-                    <button onClick={() => onDownload(item.msg)} aria-label="Download" title="Download" className="flex h-10 w-10 items-center justify-center rounded-full text-xl hover:bg-white/15">
+                    <button onClick={() => onDownload(item.msg)} aria-label="Download" title="Download" className="flex h-11 w-11 items-center justify-center rounded-full text-xl hover:bg-white/15 md:h-10 md:w-10">
                         <IoDownloadOutline />
                     </button>
                 )}

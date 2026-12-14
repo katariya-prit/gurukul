@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTheme } from "../theme/ThemeContext";
-import { eventsData } from "./event-constants";
+import { getMonthEvents } from "./event-generator";
 import {
     HiChevronLeft,
     HiChevronRight,
@@ -27,6 +27,7 @@ export default function EventCalendarContent() {
 
     const year = currentDate.getFullYear();
     const month = currentDate.getMonth();
+    const eventsData = useMemo(() => getMonthEvents(year, month), [year, month]);
 
     const [yearRangeStart, setYearRangeStart] = useState(() => Math.floor(year / 12) * 12);
 
@@ -88,7 +89,7 @@ export default function EventCalendarContent() {
         : "hover:bg-white hover:shadow-lg hover:shadow-slate-200/50 text-slate-700";
 
     return (
-        <div className={`p-4 sm:p-6 ${theme ? "text-slate-100" : "text-slate-800"}`}>
+        <div className={`font-event p-4 sm:p-6 ${theme ? "text-slate-100" : "text-slate-800"}`}>
             <div className="flex items-center justify-between mb-4 sm:mb-6 px-1">
                 <h4 className="text-[15px] sm:text-[17px] font-extrabold flex items-center gap-1 sm:gap-1.5 tracking-wide">
                     <button
@@ -199,11 +200,11 @@ export default function EventCalendarContent() {
                                     {selectedEventInfo.type === 'none' && <HiOutlineCalendar className="text-xl sm:text-2xl" />}
                                 </div>
 
-                                <div className="flex-1">
+                                <div className="flex-1 font-event">
                                     <p className={`text-[10px] sm:text-[11px] font-black tracking-widest uppercase mb-0.5 sm:mb-1 ${theme ? "text-slate-400" : "text-slate-400"}`}>
                                         {selectedEventInfo.date}
                                     </p>
-                                    <h5 className={`text-[14px] sm:text-[16px] font-extrabold leading-tight tracking-tight ${theme ? "text-slate-200" : "text-slate-800"}`}>
+                                    <h5 className={`font-event text-[15px] sm:text-[17px] font-semibold leading-snug ${theme ? "text-slate-200" : "text-slate-800"}`}>
                                         {selectedEventInfo.title}
                                     </h5>
 
@@ -214,7 +215,11 @@ export default function EventCalendarContent() {
                                     )}
                                     {selectedEventInfo.type === 'tithi' && (
                                         <p className={`text-[11px] sm:text-[12px] mt-0.5 sm:mt-1 font-medium ${theme ? "text-emerald-300/70" : "text-slate-500"}`}>
-                                            Auspicious day in the Hindu calendar.
+                                            {selectedEventInfo.title.includes("Ekadashi")
+                                                ? "A sacred day of fasting, devotion and inner purity."
+                                                : selectedEventInfo.title.includes("Amas")
+                                                    ? "A quiet new moon day to remember ancestors and reflect."
+                                                    : "A radiant full moon day for worship and gratitude."}
                                         </p>
                                     )}
                                     {selectedEventInfo.type === 'holiday' && (

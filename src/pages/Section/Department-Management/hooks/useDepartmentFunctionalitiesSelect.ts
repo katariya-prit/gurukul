@@ -51,7 +51,11 @@ export function useDepartmentFunctionalitiesSelect(
 
         try {
             const allFuncs: Functionality[] = await functionalityManagerService.getFunctionalities();
-            const activeOnly = allFuncs.filter((f: Functionality) => f.isActive);
+            const activeOnly = allFuncs.filter(
+                (f: Functionality) =>
+                    f.isActive &&
+                    ((f.scope ?? "basic") === "basic" || (Boolean(departmentId) && f.departmentId === departmentId))
+            );
             setFunctionalities(activeOnly);
 
             if (departmentId && Number.isInteger(departmentId) && departmentId > 0) {
@@ -75,6 +79,9 @@ export function useDepartmentFunctionalitiesSelect(
                             icon: "puzzle",
                             themeColor: "#64748b",
                             evaluatorType: "teacher",
+                            scope: "basic",
+                            departmentId: null,
+                            departmentName: null,
                             isActive: false,
                             departmentCount: 0,
                             itemCount: 0,

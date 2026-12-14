@@ -126,6 +126,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
         // have proper cleanup thai chhe, koi stale key bachi nathi rahti
         localStorage.removeItem("user");
         localStorage.removeItem("adminData");
+        sessionStorage.removeItem("fm_active_preview");
         setActiveModule(null);
 
         // 🌟 Halko sa delay — UI ne "process thai rahyu chhe" jevu feedback
@@ -230,7 +231,7 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
                             type="button"
                             onClick={() => {
                                 setActiveModule("functionality-manager");
-                                navigate("/dashboard/functionality-manager/functionalities");
+                                navigate("/dashboard/functionality-manager/basic");
                                 setIsOpen(false);
                             }}
                             title={isMiniSidebar ? "Functionality Manager" : ""}
